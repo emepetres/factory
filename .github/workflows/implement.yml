@@ -1,0 +1,189 @@
+# The implement task: from an issue labelled `agent:implement` to a draft pull
+# request labelled `agent:review`. Projects call it from a workflow triggered by
+# `issues: labeled`. Its prompt is tasks/implement.md.
+name: Implement
+
+on:
+  workflow_call:
+    inputs:
+      check:
+        description: The project's check command. No pull request opens unless it passes.
+        type: string
+        required: true
+    secrets:
+      HARNESS_CREDENTIAL:
+        required: true
+      FACTORY_APP_KEY:
+        required: true
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  implement:
+    if: github.event.label.name == 'agent:implement'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    concurrency:
+      group: implement-issue-${{ github.event.issue.number }}
+    env:
+      GH_REPO: ${{ github.repository }}
+      ISSUE: ${{ github.event.issue.number }}
+      BRANCH: agent/issue-${{ github.event.issue.number }}-${{ github.run_id }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    # Every step has an id: the report names the one that failed.
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The app's own comments have no write association, so the filter drops them.
+      - id: ticket
+        name: Write the ticket and the prompt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue view "$ISSUE" --json title,body,comments --jq '
+            "# \(.title)\n\n\(.body)\n",
+            (.comments[]
+              | select(.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"))
+              | "## Comment by \(.author.login), \(.createdAt)\n\n\(.body)\n")
+            ' > /tmp/issue.md
+          cat /tmp/issue.md
+          gh api repos/emepetres/factory/contents/tasks/implement.md \
+            -H 'Accept: application/vnd.github.raw' > /tmp/prompt.md
+
+      - id: setup
+        if: hashFiles('.github/actions/setup/action.yml') != ''
+        uses: ./.github/actions/setup
+
+      # Bump the version by hand, here and in the next step.
+      - id: chrome
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.agent-browser/browsers
+          key: agent-browser-0.45.1-${{ runner.os }}
+      - id: browser
+        name: Install agent-browser
+        env:
+          CACHED: ${{ steps.chrome.outputs.cache-hit }}
+        run: |
+          npm install --global --silent agent-browser@0.45.1
+          [ "$CACHED" = true ] || agent-browser install
+
+      - id: branch
+        name: Open the branch
+        run: |
+          git config user.name "carnero-factory[bot]"
+          git config user.email "375307605+carnero-factory[bot]@users.noreply.github.com"
+          git switch --create "$BRANCH"
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - id: agent
+        uses: emepetres/factory/harness@main
+        timeout-minutes: 45
+        with:
+          prompt-file: /tmp/prompt.md
+          model: large
+          effort: medium
+          credential: ${{ secrets.HARNESS_CREDENTIAL }}
+
+      - id: commits
+        name: The agent left commits and a clean working tree
+        env:
+          BASE: ${{ steps.branch.outputs.base }}
+        run: |
+          git log --oneline "$BASE..HEAD"
+          [ "$(git rev-list --count "$BASE..HEAD")" -gt 0 ] ||
+            { echo "::error::The agent committed nothing."; exit 1; }
+          [ -z "$(git status --porcelain)" ] ||
+            { git status --short; echo "::error::The agent left uncommitted changes."; exit 1; }
+
+      - id: check
+        name: The project's check passes
+        env:
+          CHECK: ${{ inputs.check }}
+        run: bash -c "$CHECK"
+
+      - id: evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence
+          path: /tmp/evidence/
+          if-no-files-found: ignore
+
+      - id: patches
+        name: Keep the commits of a failed run
+        if: ${{ !success() && steps.branch.outcome == 'success' }}
+        env:
+          BASE: ${{ steps.branch.outputs.base }}
+        run: git format-patch --output-directory /tmp/commits "$BASE..HEAD"
+      - id: upload-patches
+        if: ${{ !success() && steps.patches.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: commits
+          path: /tmp/commits/
+          if-no-files-found: ignore
+
+      # Created after the agent: it lasts one hour, and the agent must not see it.
+      - id: token
+        if: always()
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+
+      - id: push
+        name: Push the branch
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        # No hooks: they are code the agent may have written, and the token is here.
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c core.hooksPath=/dev/null \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            push "https://github.com/$GH_REPO.git" "HEAD:refs/heads/$BRANCH"
+
+      - id: pull-request
+        name: Open the draft pull request
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TITLE: ${{ github.event.issue.title }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          EVIDENCE_URL: ${{ steps.evidence.outputs.artifact-url }}
+        run: |
+          touch /tmp/pr-body.md
+          {
+            printf '\n\n---\n\n'
+            [ -z "$EVIDENCE_URL" ] || printf '[Download the screenshots](%s).\n\n' "$EVIDENCE_URL"
+            printf 'Closes #%s. Built by [this run](%s).\n' "$ISSUE" "$RUN_URL"
+          } >> /tmp/pr-body.md
+          url=$(gh pr create --draft --base "$BASE_BRANCH" --head "$BRANCH" \
+            --title "$TITLE" --body-file /tmp/pr-body.md --label agent:review)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - id: report
+        name: Report on the issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          STATUS: ${{ job.status }}
+          PR_URL: ${{ steps.pull-request.outputs.url }}
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          if [ "$STATUS" = success ]; then
+            gh issue edit "$ISSUE" --remove-label agent:implement,agent:blocked
+            gh issue comment "$ISSUE" --body "Implemented in $PR_URL, by [this run]($RUN_URL)."
+            exit
+          fi
+          failed=$(jq -r 'map_values(select(.outcome == "failure")) | keys_unsorted[0] // empty' <<<"$STEPS")
+          if [ -n "$failed" ]; then what="failed at step \`$failed\`"; else what="was cancelled"; fi
+          gh issue edit "$ISSUE" --remove-label agent:implement --add-label agent:blocked
+          gh issue comment "$ISSUE" --body "[The run]($RUN_URL) $what. Any commits it made are in its \`commits\` artifact.
+
+          To retry, add \`agent:implement\` again. It starts from scratch: edit this issue or comment on it to guide it."
