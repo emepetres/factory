@@ -60,19 +60,12 @@ jobs:
         if: hashFiles('.github/actions/setup/action.yml') != ''
         uses: ./.github/actions/setup
 
-      # Bump the version by hand, here and in the next step.
-      - id: chrome
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.agent-browser/browsers
-          key: agent-browser-0.45.1-${{ runner.os }}
+      # Not cached: `issues` runs cannot save caches, and Chrome downloads in 2 seconds.
       - id: browser
         name: Install agent-browser
-        env:
-          CACHED: ${{ steps.chrome.outputs.cache-hit }}
         run: |
           npm install --global --silent agent-browser@0.45.1
-          [ "$CACHED" = true ] || agent-browser install
+          agent-browser install
 
       - id: branch
         name: Open the branch
