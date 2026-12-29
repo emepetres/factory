@@ -1,0 +1,79 @@
+# Proves the harness action on a real runner. Run it by hand after changing harness/.
+name: Harness check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  works:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write a trivial ticket and prompt
+        run: |
+          git config user.name "harness check"
+          git config user.email "harness-check@users.noreply.github.com"
+          cat > /tmp/issue.md <<'TICKET'
+          # Add a greeting
+
+          Add `greeting.txt` at the root of the repository, containing exactly
+          `hello factory`. It needs no tests and no code review.
+          TICKET
+          cat > /tmp/prompt.md <<'PROMPT'
+          /mattpocock-skills:implement /tmp/issue.md
+
+          Nobody can answer questions during this run. Finish with one commit on
+          the current branch and a clean working tree.
+          PROMPT
+      - uses: ./harness
+        timeout-minutes: 5
+        with:
+          prompt-file: /tmp/prompt.md
+          model: small
+          effort: low
+          credential: ${{ secrets.HARNESS_CREDENTIAL }}
+      - name: The skill was loaded and expanded
+        run: |
+          grep -h '"subtype":"init"' "$RUNNER_TEMP"/harness.*/events.jsonl |
+            jq -e '.slash_commands | index("mattpocock-skills:implement")'
+          # Only the expanded skill holds this sentence; the prompt does not.
+          grep -rqF 'Implement the work described by the user' ~/.claude/projects
+      - name: One commit, only the requested file, nothing else touched
+        run: |
+          test "$(git rev-list --count "$GITHUB_SHA"..HEAD)" = 1
+          test "$(git diff --name-only "$GITHUB_SHA" HEAD)" = greeting.txt
+          test "$(cat greeting.txt)" = "hello factory"
+          test -z "$(git status --porcelain --ignored)"
+
+  fails:
+    name: fails with ${{ matrix.case }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { case: a bad credential, model: small, effort: low, credential: not-a-token }
+          - { case: an unknown model, model: huge, effort: low, credential: not-a-token }
+          - { case: an unknown effort, model: small, effort: extreme, credential: not-a-token }
+          - { case: no credential, model: small, effort: low, credential: "" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: echo "Say hello." > /tmp/prompt.md
+      - uses: ./harness
+        id: harness
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          prompt-file: /tmp/prompt.md
+          model: ${{ matrix.model }}
+          effort: ${{ matrix.effort }}
+          credential: ${{ matrix.credential }}
+      - name: The step failed
+        run: test "${{ steps.harness.outcome }}" = failure

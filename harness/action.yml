@@ -1,0 +1,31 @@
+name: Harness
+description: >
+  Runs one prompt file with a coding agent on the current working copy. Succeeds
+  if the agent finished without error, which says nothing about how good the work is.
+  This file is the only place that knows which agent that is.
+
+# Composite actions do not enforce `required`: run.sh rejects empty values.
+inputs:
+  prompt-file:
+    description: Path of the prompt. Its first line may be a skill command.
+    required: true
+  model:
+    description: large, standard or small
+    required: true
+  effort:
+    description: low, medium or high
+    required: true
+  credential:
+    description: The agent's credential
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PROMPT_FILE: ${{ inputs.prompt-file }}
+        MODEL: ${{ inputs.model }}
+        EFFORT: ${{ inputs.effort }}
+        CREDENTIAL: ${{ inputs.credential }}
+      run: bash "$GITHUB_ACTION_PATH/run.sh"
