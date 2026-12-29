@@ -18,9 +18,10 @@ Rules for the work:
   with, and none failing.
 - The check command in AGENTS.md must pass. The workflow runs it again after
   you, and opens no pull request if it fails.
-- When the change shows in the UI, save a before and an after screenshot as
-  PNGs in /tmp/evidence/, taken with `agent-browser`. Take the before one
-  before you change anything.
+- When the change shows in the UI, save one before and one after screenshot as
+  PNGs in /tmp/evidence/, taken with `agent-browser`: the pair that best proves
+  the change. Take the before one before you change anything. Leave no other
+  files there, however many views you check.
 - Commit with `git commit` on the current branch. If a hook rejects a commit,
   fix the work and commit again, without `--no-verify`.
 - Finish with at least one commit and a clean working tree. The workflow
@@ -30,4 +31,4 @@ Write /tmp/pr-body.md with the `pr` skill: what the ticket asked for, what you
 built, what you deliberately left out, and any decision you made that the
 ticket left open. In its Evidence section, list each screenshot by file name
 and say what it shows, without embedding it. The workflow uploads them and adds
-the link.
+the link, and it also adds the `Closes` line: leave that one out.
