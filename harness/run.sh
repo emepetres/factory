@@ -47,7 +47,7 @@ status=0
       elif .type == "tool_use" then "> \(.name) \(.input | tostring | .[:200])"
       else empty end
     elif .type == "result" then
-      "Result: \(.subtype), \(.num_turns) turns, \((.duration_ms // 0) / 1000 | round) s"
+      "Result: \(if .is_error then "error" else .subtype end), \(.num_turns) turns, \((.duration_ms // 0) / 1000 | round) s"
     else empty end' || status=$?
 
 [ "$status" -eq 0 ] || fail "the agent exited with code $status"
