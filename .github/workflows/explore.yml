@@ -21,6 +21,7 @@ on:
 permissions:
   contents: read
   issues: read
+  pull-requests: read
 
 env:
   GH_REPO: ${{ github.repository }}
@@ -92,7 +93,7 @@ jobs:
           persist-credentials: false
 
       - id: sources
-        name: Write the batch, the other open issues and the prompt
+        name: Write the batch, the other open issues, the open pull requests and the prompt
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -110,6 +111,9 @@ jobs:
           gh issue list --state open --limit 500 --json number,title,body,labels |
             jq --argjson batch "$BATCH" '
               map(select(.number | IN($batch[]) | not) | .labels |= map(.name))' > /tmp/open-issues.json
+          gh pr list --state open --limit 200 \
+            --json number,title,body,isDraft,headRefName,closingIssuesReferences |
+            jq 'map(.closes = [.closingIssuesReferences[].url] | del(.closingIssuesReferences))' > /tmp/open-pull-requests.json
           gh api repos/emepetres/factory/contents/tasks/explore.md \
             -H 'Accept: application/vnd.github.raw' > /tmp/prompt.md
 
