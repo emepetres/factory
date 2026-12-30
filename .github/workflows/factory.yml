@@ -16,8 +16,8 @@ on:
       FACTORY_APP_KEY:
         required: true
 
-# The ceiling for every task. Each one narrows it to what it uses.
-permissions: read-all
+# No permissions here: the caller sets the ceiling for every task, and each one
+# narrows it to what it uses.
 
 jobs:
   # One batch at a time. The group is here so that it covers the whole task, not
