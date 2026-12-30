@@ -46,9 +46,13 @@ point their own factory at the same repo. Rejected because:
 
 ## Consequences
 
-- A new task started by a label changes only the factory, plus its label in each
-  repo. A task that needs a new permission, secret or kind of trigger still means
-  changing every caller.
+- A new task started by a label changes only the factory. Runs keep the labels of
+  their repo up to date, so its label reaches each repo with the next run there. A
+  task that needs a new secret, kind of trigger or permission to write with the
+  workflow's own token still means changing every caller.
+- The factory lists the repos that use it, so that those changes, or new secrets,
+  can reach them all. The list is for whoever does that work: no run reads it, and
+  we build no sweep. An agent is asked to go through it when the need comes up.
 - Secrets are repeated in each repo on a personal account. An organisation can
   share them.
 - Anyone who can write to a repo could get hold of the app's key through a
