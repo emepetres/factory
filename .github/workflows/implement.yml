@@ -51,7 +51,8 @@ jobs:
           gh api repos/emepetres/factory/contents/scripts/labels.sh \
             -H 'Accept: application/vnd.github.raw' > /tmp/labels.sh
           bash /tmp/labels.sh "$GH_REPO"
-          gh issue edit "$ISSUE" --remove-label factory:implement,factory:blocked --add-label factory:in-progress
+          gh issue edit "$ISSUE" --add-label factory:in-progress \
+            --remove-label factory:implement,factory:blocked,ready-for-agent,needs-grilling,needs-info,ready-for-human,ready-to-close
 
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,18 +60,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The app's own comments have no write association, so the filter drops them.
       - id: ticket
         name: Write the ticket and the prompt
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh issue view "$ISSUE" --json title,body,comments --jq '
-            "# \(.title)\n\n\(.body)\n",
-            (.comments[]
-              | select(.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"))
-              | "## Comment by \(.author.login), \(.createdAt)\n\n\(.body)\n")
-            ' > /tmp/issue.md
+          gh api repos/emepetres/factory/contents/scripts/ticket.sh \
+            -H 'Accept: application/vnd.github.raw' > /tmp/ticket.sh
+          bash /tmp/ticket.sh "$GH_REPO/issues/$ISSUE" > /tmp/issue.md
           cat /tmp/issue.md
           gh api repos/emepetres/factory/contents/tasks/implement.md \
             -H 'Accept: application/vnd.github.raw' > /tmp/prompt.md

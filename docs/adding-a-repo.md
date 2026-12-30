@@ -83,5 +83,7 @@ Add `owner/name` to `repos.txt`, in a PR to this repo.
 
 ## Leaving
 
-Delete the caller, the two secrets and the `factory:` labels from the repo. **Javi**
-removes it from the app's selected repositories. Then take it off `repos.txt`.
+Delete the caller, the two secrets and the `factory:` labels from the repo. The
+other labels in `scripts/labels.sh` may be in use without the factory: ask first.
+**Javi** removes it from the app's selected repositories. Then take it off
+`repos.txt`.

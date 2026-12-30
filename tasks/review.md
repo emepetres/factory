@@ -6,7 +6,10 @@ this pull request, and you know only what you read. Its branch is checked out.
 Besides the diff, read:
 
 - /tmp/issue.md: what was asked for, with comments from people with write
-  access. If the pull request closes no issue, it is its own description.
+  access. It may include findings of the explore task: whoever asked for the
+  build accepted their proposal and recommended answers, except where a person's
+  comment says otherwise. If the pull request closes no issue, it is its own
+  description.
 - /tmp/comments.md: what those people said on the pull request. Take what they
   settled as settled. Where they contradict each other or the spec, do not pick
   a side: it is a decision for them. It may be empty.
