@@ -26,3 +26,7 @@ _Avoid_: pipeline, flow
 **Harness**:
 The coding agent program a run drives, such as Claude Code.
 _Avoid_: engine, agent CLI
+
+**Caller**:
+The one workflow a repo carries to reach the factory. It names no task.
+_Avoid_: door, trigger
