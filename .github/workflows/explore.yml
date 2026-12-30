@@ -8,6 +8,9 @@
 #
 # Nobody has approved these issues, so the agent works in a job of its own that
 # never gets the app's key. The other two write, and run nothing of the repo's.
+#
+# Labels move with the workflow's own token, because GitHub starts no run for what
+# it does: with the app's, each one would leave a skipped run in the repo's list.
 name: Explore
 
 on:
@@ -31,27 +34,20 @@ jobs:
   start:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions: {}
+    permissions:
+      issues: write
     outputs:
       batch: ${{ steps.batch.outputs.batch }}
       reopened: ${{ steps.batch.outputs.reopened }}
       since: ${{ steps.batch.outputs.since }}
     steps:
-      - id: token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        with:
-          client-id: Iv23ctOCST4eJJcGQcUk
-          private-key: ${{ secrets.FACTORY_APP_KEY }}
-          permission-issues: write
-          permission-pull-requests: write
-
       # The batch is written down before any label moves: if this fails half way,
       # the last job still knows which issues to report on.
       - id: batch
         name: Bring the repo's labels up to date and take the batch
         shell: bash
         env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           gh api repos/emepetres/factory/contents/scripts/labels.sh \
             -H 'Accept: application/vnd.github.raw' > /tmp/labels.sh
@@ -156,7 +152,8 @@ jobs:
     if: always() && needs.start.outputs.batch != '' && needs.start.outputs.batch != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions: {}
+    permissions:
+      issues: write
     env:
       BATCH: ${{ needs.start.outputs.batch }}
       REOPENED: ${{ needs.start.outputs.reopened }}
@@ -219,6 +216,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          LABELS_TOKEN: ${{ github.token }}
           SINCE: ${{ needs.start.outputs.since }}
           EVIDENCE_URL: ${{ needs.explore.outputs.evidence-url }}
         run: |
@@ -263,9 +261,9 @@ jobs:
             gh issue comment "$n" --body-file /tmp/comment.md
             if settled "$n"; then
               echo "::notice::#$n was closed or sent to build during this run: it gets no outcome."
-              gh issue edit "$n" --remove-label factory:in-progress
+              GH_TOKEN=$LABELS_TOKEN gh issue edit "$n" --remove-label factory:in-progress
             else
-              gh issue edit "$n" --remove-label factory:in-progress --add-label "$outcome"
+              GH_TOKEN=$LABELS_TOKEN gh issue edit "$n" --remove-label factory:in-progress --add-label "$outcome"
             fi
           done
 
@@ -290,7 +288,7 @@ jobs:
             fi
             { entry "$n" .comment; footer "$next"; } > /tmp/comment.md
             gh issue comment "$n" --body-file /tmp/comment.md
-            gh issue edit "$n" --remove-label factory:in-progress
+            GH_TOKEN=$LABELS_TOKEN gh issue edit "$n" --remove-label factory:in-progress
           done
 
       - id: report
@@ -298,12 +296,13 @@ jobs:
         if: always() && (needs.explore.result != 'success' || job.status != 'success')
         shell: bash
         env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
+          LABELS_TOKEN: ${{ github.token }}
         run: |
           for n in $(jq '.[]' <<<"$BATCH"); do
             labels=$(gh issue view "$n" --json labels --jq '.labels[].name')
             grep -qxF factory:in-progress <<<"$labels" || continue
-            gh issue edit "$n" --remove-label factory:in-progress --add-label factory:blocked
+            GH_TOKEN=$LABELS_TOKEN gh issue edit "$n" --remove-label factory:in-progress --add-label factory:blocked
             gh issue comment "$n" --body "[The explore run]($RUN_URL) failed or was cancelled before it finished with this issue.
 
           To retry, add \`factory:explore\` again. Comment here first to guide it."

@@ -19,10 +19,12 @@ on:
       FACTORY_APP_KEY:
         required: true
 
+# Labels move with the workflow's own token, because GitHub starts no run for what
+# it does: with the app's, each one would leave a skipped run in the repo's list.
 permissions:
   contents: read
   issues: read
-  pull-requests: read
+  pull-requests: write
 
 jobs:
   review:
@@ -39,20 +41,11 @@ jobs:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     # Every step has an id: the report names the one that failed.
     steps:
-      # Only for labels. The one that can push is created after the agent.
-      - id: label-token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        with:
-          client-id: Iv23ctOCST4eJJcGQcUk
-          private-key: ${{ secrets.FACTORY_APP_KEY }}
-          permission-issues: write
-          permission-pull-requests: write
-
       # The request comes off now, so adding it again during the run queues another.
       - id: start
         name: Bring the repo's labels up to date and mark the start
         env:
-          GH_TOKEN: ${{ steps.label-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           gh api repos/emepetres/factory/contents/scripts/labels.sh \
             -H 'Accept: application/vnd.github.raw' > /tmp/labels.sh
@@ -295,16 +288,17 @@ jobs:
         name: Report on the pull request
         if: always()
         env:
-          GH_TOKEN: ${{ steps.token.outputs.token || steps.label-token.outputs.token }}
+          GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
+          LABELS_TOKEN: ${{ github.token }}
           STATUS: ${{ job.status }}
           MOVED: ${{ steps.push.outputs.moved }}
           STEPS: ${{ toJSON(steps) }}
         run: |
           if [ "$STATUS" = success ] && [ "$MOVED" != true ]; then
-            gh pr edit "$PR" --remove-label factory:in-progress
+            GH_TOKEN=$LABELS_TOKEN gh pr edit "$PR" --remove-label factory:in-progress
             exit
           fi
-          gh pr edit "$PR" --remove-label factory:in-progress --add-label factory:blocked
+          GH_TOKEN=$LABELS_TOKEN gh pr edit "$PR" --remove-label factory:in-progress --add-label factory:blocked
           # The verdict already says what to do.
           [ "$STATUS" != success ] || exit 0
           failed=$(jq -r 'map_values(select(.outcome == "failure")) | keys_unsorted[0] // empty' <<<"$STEPS")
