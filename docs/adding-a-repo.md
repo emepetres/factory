@@ -1,0 +1,81 @@
+# Adding a repo
+
+How a repo joins the factory. You do every step except the three marked **Javi**.
+`emepetres/life-ledger` is the working example of every file named here.
+
+## 1. Check that the repo qualifies
+
+- It is software, personal and public. The credential is approved for public
+  repos only.
+- It has tests that prove something. If not, stop: writing them is earlier work,
+  in its own PR.
+
+## 2. Open a PR with what the repo brings
+
+- **Check command**: one command that runs the linters and the tests. The repo's
+  CI runs this same command.
+- `.github/actions/setup/action.yml`: installs what the check and the app need on
+  `ubuntu-24.04`, one step per stack. The repo's CI uses it too. Leave it out if
+  the runner already has everything.
+- `AGENTS.md`: names the check command and asks for it before every commit. If the
+  repo has a UI, it links a document that says how to start the app on a Linux
+  runner and sign in with throwaway credentials. Follow that document yourself
+  once, to prove it.
+- `.github/workflows/implement.yml`: copy life-ledger's and change `check`.
+
+  ```bash
+  gh api repos/emepetres/life-ledger/contents/.github/workflows/implement.yml \
+    -H 'Accept: application/vnd.github.raw'
+  ```
+
+Done when CI passes on the PR, running the check command through the setup action.
+
+**Javi** approves the PR in the conversation. Then you merge it: `issues` workflows
+only run from the default branch.
+
+## 3. Configure GitHub
+
+In Bash, with `REPO=owner/name`:
+
+```bash
+gh label create agent:implement -R $REPO --force --color 5319E7 \
+  --description "Have the software factory build this issue"
+gh label create agent:blocked -R $REPO --force --color B60205 \
+  --description "The factory's last run on this issue failed; its comment says how to retry"
+gh label create agent:review -R $REPO --force --color 0E8A16 \
+  --description "Built by the factory, passes the check, ready for review"
+
+# Only collaborators can create issues: an issue is a prompt.
+gh api graphql -f id="$(gh api repos/$REPO --jq .node_id)" -f query='
+  mutation($id: ID!) {
+    updateRepository(input: {repositoryId: $id, issueCreationPolicy: COLLABORATORS_ONLY}) {
+      repository { issueCreationPolicy }
+    }
+  }'
+```
+
+**Secrets.** From the root of this repo, open the script in a window of its own:
+
+```bash
+mintty -h error -e bash scripts/set-secrets.sh $REPO
+```
+
+**Javi** types the KeePassXC master password there, so it never reaches you. The
+window closes if it worked and stays open with the error if not. `mintty` returns
+as soon as it opens, whatever happens inside: wait for Javi, then look at the
+dates in `gh secret list`.
+
+**The app.** **Javi** opens <https://github.com/settings/installations>, configures
+`carnero-factory` and adds the repo to its selected repositories.
+
+Done when the mutation answered `COLLABORATORS_ONLY`, `gh secret list -R $REPO`
+shows `HARNESS_CREDENTIAL` and `FACTORY_APP_KEY` updated just now, and Javi says
+the app is added.
+
+## 4. Prove it with a real issue
+
+Agree with Javi on a small, well-defined issue and add `agent:implement` to it.
+
+Done when the run opens a draft PR labelled `agent:review`. If it fails, its
+comment on the issue names the step. A failure at `token` means the app is not
+installed on the repo or its key is wrong.

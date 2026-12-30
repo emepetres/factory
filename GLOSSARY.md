@@ -1,6 +1,6 @@
 # Factory
 
-The software factory that works on my projects.
+The software factory that works on my repos.
 
 ## Language
 

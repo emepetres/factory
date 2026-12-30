@@ -1,5 +1,5 @@
 # The implement task: from an issue labelled `agent:implement` to a draft pull
-# request labelled `agent:review`. Projects call it from a workflow triggered by
+# request labelled `agent:review`. Repos call it from a workflow triggered by
 # `issues: labeled`. Its prompt is tasks/implement.md.
 name: Implement
 
@@ -7,7 +7,7 @@ on:
   workflow_call:
     inputs:
       check:
-        description: The project's check command. No pull request opens unless it passes.
+        description: The repo's check command. No pull request opens unless it passes.
         type: string
         required: true
     secrets:
@@ -96,7 +96,7 @@ jobs:
             { git status --short; echo "::error::The agent left uncommitted changes."; exit 1; }
 
       - id: check
-        name: The project's check passes
+        name: The repo's check passes
         env:
           CHECK: ${{ inputs.check }}
         run: bash -c "$CHECK"
