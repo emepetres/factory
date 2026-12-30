@@ -1,0 +1,306 @@
+# The explore task: from the issues labelled `factory:explore` to what was found
+# out about each, on the issue, and a label that says what it needs next. It never
+# starts a build: a person does, with `factory:implement`. factory.yml calls it.
+# Its prompt is tasks/explore.md.
+#
+# A run takes every issue with the label, whichever one started it, because
+# duplicates only show when issues are read together.
+#
+# Nobody has approved these issues, so the agent works in a job of its own that
+# never gets the app's key. The other two write, and run nothing of the repo's.
+name: Explore
+
+on:
+  workflow_call:
+    secrets:
+      HARNESS_CREDENTIAL:
+        required: true
+      FACTORY_APP_KEY:
+        required: true
+
+permissions:
+  contents: read
+  issues: read
+
+env:
+  GH_REPO: ${{ github.repository }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  start:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    outputs:
+      batch: ${{ steps.batch.outputs.batch }}
+      reopened: ${{ steps.batch.outputs.reopened }}
+      since: ${{ steps.batch.outputs.since }}
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-issues: write
+          permission-pull-requests: write
+
+      # The batch is written down before any label moves: if this fails half way,
+      # the last job still knows which issues to report on.
+      - id: batch
+        name: Bring the repo's labels up to date and take the batch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          gh api repos/emepetres/factory/contents/scripts/labels.sh \
+            -H 'Accept: application/vnd.github.raw' > /tmp/labels.sh
+          bash /tmp/labels.sh "$GH_REPO"
+
+          sleep 5 # Several issues may be getting the label at once.
+          batch=$(gh issue list --state open --label factory:explore --limit 100 \
+            --json number --jq '[.[].number] | sort')
+          reopened=$(for n in $(jq '.[]' <<<"$batch"); do
+            events=$(gh api --paginate "repos/$GH_REPO/issues/$n/events" \
+              --jq '.[] | select(.event == "reopened") | .id')
+            [ -z "$events" ] || echo "$n"
+          done | jq -sc .)
+          {
+            echo "batch=$batch"
+            echo "reopened=$reopened"
+            echo "since=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+          for n in $(jq '.[]' <<<"$batch"); do
+            gh issue edit "$n" --add-label factory:in-progress \
+              --remove-label factory:explore,factory:blocked,ready-for-agent,needs-grilling,needs-info,ready-for-human,ready-to-close
+          done
+
+  explore:
+    needs: start
+    if: needs.start.outputs.batch != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      evidence-url: ${{ steps.evidence.outputs.artifact-url }}
+    steps:
+      # The branch as it is now: the event may be old if this run was queued.
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: sources
+        name: Write the batch, the other open issues and the prompt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BATCH: ${{ needs.start.outputs.batch }}
+          REOPENED: ${{ needs.start.outputs.reopened }}
+        run: |
+          gh api repos/emepetres/factory/contents/scripts/ticket.sh \
+            -H 'Accept: application/vnd.github.raw' > /tmp/ticket.sh
+          for n in $(jq '.[]' <<<"$BATCH"); do
+            printf '\n<!-- Issue #%s starts here -->\n' "$n"
+            ! jq -e --argjson n "$n" 'index($n)' <<<"$REOPENED" > /dev/null || printf 'Keep open.\n'
+            bash /tmp/ticket.sh "$GH_REPO/issues/$n"
+          done > /tmp/batch.md
+          cat /tmp/batch.md
+          gh issue list --state open --limit 500 --json number,title,body,labels |
+            jq --argjson batch "$BATCH" '
+              map(select(.number | IN($batch[]) | not) | .labels |= map(.name))' > /tmp/open-issues.json
+          gh api repos/emepetres/factory/contents/tasks/explore.md \
+            -H 'Accept: application/vnd.github.raw' > /tmp/prompt.md
+
+      - id: setup
+        if: hashFiles('.github/actions/setup/action.yml') != ''
+        uses: ./.github/actions/setup
+
+      - id: browser
+        name: Install agent-browser
+        run: |
+          npm install --global --silent agent-browser@0.45.1
+          agent-browser install
+
+      - id: agent
+        uses: emepetres/factory/harness@main
+        timeout-minutes: 45
+        with:
+          prompt-file: /tmp/prompt.md
+          model: large
+          effort: medium
+          credential: ${{ secrets.HARNESS_CREDENTIAL }}
+
+      - id: evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence
+          path: /tmp/evidence/
+          if-no-files-found: ignore
+
+      - id: plan
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plan
+          path: /tmp/plan.json
+          if-no-files-found: error
+
+  # It also runs when the others failed or were cancelled, to say so on the issues.
+  finish:
+    needs: [start, explore]
+    if: always() && needs.start.outputs.batch != '' && needs.start.outputs.batch != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {}
+    env:
+      BATCH: ${{ needs.start.outputs.batch }}
+      REOPENED: ${{ needs.start.outputs.reopened }}
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-issues: write
+          permission-pull-requests: write
+
+      - id: download
+        if: needs.explore.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plan
+          path: /tmp/plan
+
+      # All of it or nothing. Each rule says what is wrong, so no output is good.
+      - id: check
+        name: The plan is complete and only closes what it may
+        if: needs.explore.result == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          plan=/tmp/plan/plan.json
+          jq -es 'length == 1 and (.[0] | type == "array" and all(.[];
+              type == "object" and (.number | type == "number")
+              and (.comment | type == "string" and test("\\S"))
+              and (if has("duplicate_of") then (.duplicate_of | type == "number") and (has("outcome") | not)
+                else .outcome | IN("ready-for-agent", "needs-grilling", "needs-info", "ready-for-human", "ready-to-close")
+                end)))' "$plan" ||
+            { echo "::error::plan.json is malformed."; exit 1; }
+
+          problems=$(jq -r --argjson batch "$BATCH" --argjson reopened "$REOPENED" '
+            . as $plan
+            | (if (map(.number) | sort) != $batch then "It needs one entry for each of \($batch)." else empty end),
+              (.[] | select(has("duplicate_of")) | . as $dup
+                | (if .number | IN($reopened[]) then "#\(.number) was reopened by a person." else empty end),
+                  (if (.duplicate_of | IN($batch[])) and
+                      (.duplicate_of >= .number or
+                        ([$plan[] | select(.number == $dup.duplicate_of and (has("duplicate_of") | not))] == []))
+                    then "#\(.duplicate_of), which #\(.number) duplicates, is newer or a duplicate too." else empty end))
+            ' "$plan")
+          for n in $(jq -r --argjson batch "$BATCH" \
+            '[.[].duplicate_of | values | select(IN($batch[]) | not)] | unique[]' "$plan"); do
+            open=$(gh api "repos/$GH_REPO/issues/$n" --jq '.state == "open" and .pull_request == null') || open=false
+            [ "$open" = true ] || problems+=$'\n'"#$n, which has a duplicate in the batch, is not an open issue."
+          done
+          [ -z "$problems" ] || { echo "$problems"; echo "::error::The plan breaks the rules above."; exit 1; }
+
+      # The issues that stay open go first, so that a closed one links to something
+      # finished. `factory:in-progress` comes off last: while it is there, the
+      # report counts the issue as not done.
+      - id: publish
+        name: Publish the findings
+        if: needs.explore.result == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          SINCE: ${{ needs.start.outputs.since }}
+          EVIDENCE_URL: ${{ needs.explore.outputs.evidence-url }}
+        run: |
+          plan=/tmp/plan/plan.json
+          build="add \`factory:implement\` to build it. Unless you comment otherwise first, that accepts the proposal and the recommended answers"
+
+          entry() { jq -r --argjson n "$1" ".[] | select(.number == \$n) | $2" "$plan"; }
+          footer() {
+            printf '\n\n---\n\n%s\n\n' "$1"
+            [ -z "$EVIDENCE_URL" ] || printf '[Download the screenshots](%s). ' "$EVIDENCE_URL"
+            printf 'Explored by [this run](%s).\n' "$RUN_URL"
+          }
+          duplicates() {
+            jq -r --argjson n "$1" '
+              map(select(.duplicate_of == $n) | "- #\(.number): \(.comment | gsub("\\s+"; " "))")
+              | if length > 0 then "\n\n## Duplicates\n\n" + join("\n") else "" end' "$plan"
+          }
+          # Someone closed it or asked for its build during this run: their choice stays.
+          settled() {
+            local state asked
+            state=$(gh api "repos/$GH_REPO/issues/$1" --jq .state) || exit 1
+            asked=$(gh api --paginate "repos/$GH_REPO/issues/$1/events" --jq '.[]
+              | select(.event == "labeled" and .label.name == "factory:implement" and .created_at >= env.SINCE) | .id') || exit 1
+            [ "$state" != open ] || [ -n "$asked" ]
+          }
+
+          for n in $(jq '.[] | select(has("duplicate_of") | not) | .number' "$plan"); do
+            outcome=$(entry "$n" .outcome)
+            case $outcome in
+              ready-for-agent) next="If you approve, $build." ;;
+              needs-grilling) next="Settle the questions and write the answers here. Then $build." ;;
+              needs-info) next="Answer here, then add \`factory:explore\` to explore it again." ;;
+              ready-for-human) next="A person has to do this one." ;;
+              ready-to-close) next="Close it if you agree." ;;
+            esac
+            {
+              printf '<!-- factory:findings -->\n'
+              entry "$n" .comment
+              duplicates "$n"
+              footer "$next"
+            } > /tmp/comment.md
+            gh issue comment "$n" --body-file /tmp/comment.md
+            if settled "$n"; then
+              echo "::notice::#$n was closed or sent to build during this run: it gets no outcome."
+              gh issue edit "$n" --remove-label factory:in-progress
+            else
+              gh issue edit "$n" --remove-label factory:in-progress --add-label "$outcome"
+            fi
+          done
+
+          for n in $(jq -r --argjson batch "$BATCH" \
+            '[.[].duplicate_of | values | select(IN($batch[]) | not)] | unique[]' "$plan"); do
+            {
+              printf '<!-- factory:findings -->\nOther issues ask for the same as this one.'
+              duplicates "$n"
+              footer "They are closed as duplicates of this one."
+            } > /tmp/comment.md
+            gh issue comment "$n" --body-file /tmp/comment.md
+          done
+
+          for n in $(jq '.[] | select(has("duplicate_of")) | .number' "$plan"); do
+            original=$(entry "$n" .duplicate_of)
+            if settled "$n"; then
+              echo "::notice::#$n was closed or sent to build during this run: it is left as it is."
+              next="It duplicates #$original, but somebody closed it or asked for its build during this run, so it stays as they left it."
+            else
+              next="Closed as a duplicate of #$original. If it is not, reopen it: the factory will not close it again."
+              gh issue close "$n" --duplicate-of "$original"
+            fi
+            { entry "$n" .comment; footer "$next"; } > /tmp/comment.md
+            gh issue comment "$n" --body-file /tmp/comment.md
+            gh issue edit "$n" --remove-label factory:in-progress
+          done
+
+      - id: report
+        name: Report on the issues left without a result
+        if: always() && (needs.explore.result != 'success' || job.status != 'success')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          for n in $(jq '.[]' <<<"$BATCH"); do
+            labels=$(gh issue view "$n" --json labels --jq '.labels[].name')
+            grep -qxF factory:in-progress <<<"$labels" || continue
+            gh issue edit "$n" --remove-label factory:in-progress --add-label factory:blocked
+            gh issue comment "$n" --body "[The explore run]($RUN_URL) failed or was cancelled before it finished with this issue.
+
+          To retry, add \`factory:explore\` again. Comment here first to guide it."
+          done

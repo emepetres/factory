@@ -20,6 +20,18 @@ on:
 permissions: read-all
 
 jobs:
+  # One batch at a time. The group is here so that it covers the whole task, not
+  # one of its jobs. A label added meanwhile waits, and its run takes every issue
+  # labelled by then.
+  explore:
+    if: github.event_name == 'issues' && github.event.label.name == 'factory:explore'
+    concurrency:
+      group: explore
+    uses: ./.github/workflows/explore.yml
+    secrets:
+      HARNESS_CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
+      FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
+
   implement:
     if: github.event_name == 'issues' && github.event.label.name == 'factory:implement'
     uses: ./.github/workflows/implement.yml

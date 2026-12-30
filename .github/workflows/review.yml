@@ -67,8 +67,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Only what people with write association wrote. The factory's own comments
-      # are kept where one of them answered, or the answer would make no sense.
+      # Only what people with write association wrote, plus the explore task's
+      # findings on the issue. The factory's own comments on the pull request are
+      # kept where one of them answered, or the answer would make no sense.
       - id: sources
         name: Write the spec, the comments and the prompt
         shell: bash
@@ -77,12 +78,10 @@ jobs:
         run: |
           gh pr view "$PR" --json title,body,comments,reviews,closingIssuesReferences > /tmp/pr.json
 
+          gh api repos/emepetres/factory/contents/scripts/ticket.sh \
+            -H 'Accept: application/vnd.github.raw' > /tmp/ticket.sh
           for url in $(jq -r '.closingIssuesReferences[].url' /tmp/pr.json); do
-            gh issue view "$url" --json title,body,comments --jq '
-              "# \(.title)\n\n\(.body)\n",
-              (.comments[]
-                | select(.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"))
-                | "## Comment by \(.author.login), \(.createdAt)\n\n\(.body)\n")'
+            bash /tmp/ticket.sh "${url#"$GITHUB_SERVER_URL/"}"
           done > /tmp/issue.md
           [ -s /tmp/issue.md ] ||
             jq -r '"This pull request closes no issue. This is its own description.\n\n# \(.title)\n\n\(.body)"' \

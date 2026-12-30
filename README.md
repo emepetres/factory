@@ -6,11 +6,12 @@ pull requests, on GitHub Actions. Under construction.
 - `harness/`: the action that runs a coding agent on a prompt file. Swapping the
   agent means rewriting this directory and the first line of each prompt.
 - `tasks/`: the prompt of each task. The rest of a task is its reusable workflow
-  in `.github/workflows/`: `implement.yml` and `review.yml`.
+  in `.github/workflows/`: `explore.yml`, `implement.yml` and `review.yml`.
 - `.github/workflows/factory.yml`: what repos call. It decides which task each
   label starts.
 - `scripts/labels.sh`: defines the factory's labels. Every run brings those of its
   repo up to date.
+- `scripts/ticket.sh`: prints an issue with the comments that tasks may read.
 - `repos.txt`: lists the repos that use the factory, for whoever has to change
   something in all of them. No run reads it.
 - `GLOSSARY.md`: what the words mean here.
