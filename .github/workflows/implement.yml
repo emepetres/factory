@@ -22,8 +22,6 @@ permissions:
 
 jobs:
   implement:
-    # Only for callers from before factory.yml, which filter nothing.
-    if: github.event.label.name == 'factory:implement'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     concurrency:
