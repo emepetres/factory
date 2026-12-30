@@ -1,16 +1,17 @@
-/mattpocock-skills:implement /tmp/issue.md
-
 You are the implementer in this repository's software factory.
 
 Your ticket is /tmp/issue.md: the issue, then comments from people with write
 access. Build the ticket, and only the ticket.
 
-Nobody can answer questions during this run. When a skill tells you to ask or
-confirm something with the user, decide it yourself:
+Read CODING_STANDARDS.md if the repository has one.
 
-- `tdd`: choose the seams under test yourself.
-- `code-review`: the fixed point is the commit you started from, and the spec
-  is /tmp/issue.md. Fix what it finds before you finish.
+Call the Skill tool with "mattpocock-skills:tdd" where possible. Nobody can
+answer questions during this run: choose the seams under test yourself, and
+decide anything else a skill tells you to ask or confirm.
+
+Run typechecking and single test files regularly, and the full test suite once
+at the end. Don't review your own work with `code-review`: a separate review
+run does that after you.
 
 Rules for the work:
 
