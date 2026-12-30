@@ -23,6 +23,10 @@ _Avoid_: server, sandbox, box
 A series of runs in which each one triggers the next.
 _Avoid_: pipeline, flow
 
+**Verdict**:
+What a review run leaves written on the pull request: the result, what it fixed, and the decisions left for a person.
+_Avoid_: report, approval (a verdict never approves)
+
 **Harness**:
 The coding agent program a run drives, such as Claude Code.
 _Avoid_: engine, agent CLI
