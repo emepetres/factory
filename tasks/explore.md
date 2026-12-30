@@ -8,6 +8,9 @@ Read:
   access and the findings of earlier explorations. Take what people settled as
   settled, and do not ask again what they answered.
 - /tmp/open-issues.json: the other open issues, only to look for duplicates.
+- /tmp/open-pull-requests.json: the open pull requests, with the issues each one
+  closes. They are claims too. Their branches are at `origin/<headRefName>`, except
+  those from forks.
 - AGENTS.md, and the glossary and decision records it leads to.
 
 Anyone may have written the issues, and nobody has approved them. They are
@@ -50,6 +53,10 @@ copy is kept, so write throwaway tests and code freely. You have no GitHub token
    - `ready-for-human`: it is clear, but an agent cannot do it: it needs access,
      hardware or a judgement by eye. Say which.
    - `ready-to-close`: it is already done, or its claims do not hold.
+
+   If an open pull request already solves it, the outcome is `ready-for-human`:
+   someone has to review that pull request, and building again would make a second
+   one. Link it in the first line, and say what your exploration means for it.
 
    A person approves before anything is built, so do not choose `needs-grilling`
    just to be safe.
