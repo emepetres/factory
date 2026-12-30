@@ -1,6 +1,6 @@
 # Adding a repo
 
-How a repo joins the factory. You do every step except the three marked **Javi**.
+How a repo joins the factory. You do every step except those marked **Javi**.
 `emepetres/life-ledger` is the working example of every file named here.
 
 ## 1. Check that the repo qualifies
@@ -21,10 +21,11 @@ How a repo joins the factory. You do every step except the three marked **Javi**
   repo has a UI, it links a document that says how to start the app on a Linux
   runner and sign in with throwaway credentials. Follow that document yourself
   once, to prove it.
-- `.github/workflows/implement.yml`: copy life-ledger's and change `check`.
+- `.github/workflows/factory.yml`, the caller: copy life-ledger's and change only
+  `check`.
 
   ```bash
-  gh api repos/emepetres/life-ledger/contents/.github/workflows/implement.yml \
+  gh api repos/emepetres/life-ledger/contents/.github/workflows/factory.yml \
     -H 'Accept: application/vnd.github.raw'
   ```
 
@@ -35,15 +36,10 @@ only run from the default branch.
 
 ## 3. Configure GitHub
 
-In Bash, with `REPO=owner/name`:
+In Bash, from the root of this repo, with `REPO=owner/name`:
 
 ```bash
-gh label create agent:implement -R $REPO --force --color 5319E7 \
-  --description "Have the software factory build this issue"
-gh label create agent:blocked -R $REPO --force --color B60205 \
-  --description "The factory's last run on this issue failed; its comment says how to retry"
-gh label create agent:review -R $REPO --force --color 0E8A16 \
-  --description "Built by the factory, passes the check, ready for review"
+bash scripts/labels.sh $REPO
 
 # Only collaborators can create issues: an issue is a prompt.
 gh api graphql -f id="$(gh api repos/$REPO --jq .node_id)" -f query='
@@ -54,7 +50,7 @@ gh api graphql -f id="$(gh api repos/$REPO --jq .node_id)" -f query='
   }'
 ```
 
-**Secrets.** From the root of this repo, open the script in a window of its own:
+**Secrets.** Also from the root of this repo, open the script in a window of its own:
 
 ```bash
 mintty -h error -e bash scripts/set-secrets.sh $REPO
@@ -74,8 +70,17 @@ the app is added.
 
 ## 4. Prove it with a real issue
 
-Agree with Javi on a small, well-defined issue and add `agent:implement` to it.
+Agree with Javi on a small, well-defined issue and add `factory:implement` to it.
 
-Done when the run opens a draft PR labelled `agent:review`. If it fails, its
+Done when the run opens a draft PR labelled `factory:review`. If it fails, its
 comment on the issue names the step. A failure at `token` means the app is not
 installed on the repo or its key is wrong.
+
+## 5. Add it to the list
+
+Add `owner/name` to `repos.txt`, in a PR to this repo.
+
+## Leaving
+
+Delete the caller, the two secrets and the `factory:` labels from the repo. **Javi**
+removes it from the app's selected repositories. Then take it off `repos.txt`.

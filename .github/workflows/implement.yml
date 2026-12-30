@@ -1,6 +1,6 @@
-# The implement task: from an issue labelled `agent:implement` to a draft pull
-# request labelled `agent:review`. Repos call it from a workflow triggered by
-# `issues: labeled`. Its prompt is tasks/implement.md.
+# The implement task: from an issue labelled `factory:implement` to a draft pull
+# request labelled `factory:review`. factory.yml calls it. Its prompt is
+# tasks/implement.md.
 name: Implement
 
 on:
@@ -22,7 +22,8 @@ permissions:
 
 jobs:
   implement:
-    if: github.event.label.name == 'agent:implement'
+    # Only for callers from before factory.yml, which filter nothing.
+    if: github.event.label.name == 'factory:implement'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     concurrency:
@@ -142,6 +143,17 @@ jobs:
             -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
             push "https://github.com/$GH_REPO.git" "HEAD:refs/heads/$BRANCH"
 
+      # Before the first use of a label, and also for the report of a failed run.
+      - id: labels
+        name: Bring the repo's labels up to date
+        if: always()
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          gh api repos/emepetres/factory/contents/scripts/labels.sh \
+            -H 'Accept: application/vnd.github.raw' > /tmp/labels.sh
+          bash /tmp/labels.sh "$GH_REPO"
+
       - id: pull-request
         name: Open the draft pull request
         env:
@@ -157,7 +169,7 @@ jobs:
             printf 'Closes #%s. Built by [this run](%s).\n' "$ISSUE" "$RUN_URL"
           } >> /tmp/pr-body.md
           url=$(gh pr create --draft --base "$BASE_BRANCH" --head "$BRANCH" \
-            --title "$TITLE" --body-file /tmp/pr-body.md --label agent:review)
+            --title "$TITLE" --body-file /tmp/pr-body.md --label factory:review)
           echo "url=$url" >> "$GITHUB_OUTPUT"
 
       - id: report
@@ -170,13 +182,13 @@ jobs:
           STEPS: ${{ toJSON(steps) }}
         run: |
           if [ "$STATUS" = success ]; then
-            gh issue edit "$ISSUE" --remove-label agent:implement,agent:blocked
+            gh issue edit "$ISSUE" --remove-label factory:implement,factory:blocked
             gh issue comment "$ISSUE" --body "Implemented in $PR_URL, by [this run]($RUN_URL)."
             exit
           fi
           failed=$(jq -r 'map_values(select(.outcome == "failure")) | keys_unsorted[0] // empty' <<<"$STEPS")
           if [ -n "$failed" ]; then what="failed at step \`$failed\`"; else what="was cancelled"; fi
-          gh issue edit "$ISSUE" --remove-label agent:implement --add-label agent:blocked
+          gh issue edit "$ISSUE" --remove-label factory:implement --add-label factory:blocked
           gh issue comment "$ISSUE" --body "[The run]($RUN_URL) $what. Any commits it made are in its \`commits\` artifact.
 
-          To retry, add \`agent:implement\` again. It starts from scratch: edit this issue or comment on it to guide it."
+          To retry, add \`factory:implement\` again. It starts from scratch: edit this issue or comment on it to guide it."

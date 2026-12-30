@@ -1,0 +1,30 @@
+# What every repo's caller calls. It receives each label event and decides which
+# task starts, if any: this is the only place that maps labels to tasks. A new
+# task is a job here, its reusable workflow, and its labels in scripts/labels.sh.
+name: Factory
+
+on:
+  workflow_call:
+    inputs:
+      check:
+        description: The repo's check command. No pull request opens unless it passes.
+        type: string
+        required: true
+    secrets:
+      HARNESS_CREDENTIAL:
+        required: true
+      FACTORY_APP_KEY:
+        required: true
+
+# The ceiling for every task. Each one narrows it to what it uses.
+permissions: read-all
+
+jobs:
+  implement:
+    if: github.event_name == 'issues' && github.event.label.name == 'factory:implement'
+    uses: ./.github/workflows/implement.yml
+    with:
+      check: ${{ inputs.check }}
+    secrets:
+      HARNESS_CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
+      FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
