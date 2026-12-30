@@ -33,6 +33,26 @@ jobs:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     # Every step has an id: the report names the one that failed.
     steps:
+      # Only for labels. The one that can push is created after the agent.
+      - id: label-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-issues: write
+          permission-pull-requests: write
+
+      # The request comes off now, so adding it again during the run queues another.
+      - id: start
+        name: Bring the repo's labels up to date and mark the start
+        env:
+          GH_TOKEN: ${{ steps.label-token.outputs.token }}
+        run: |
+          gh api repos/emepetres/factory/contents/scripts/labels.sh \
+            -H 'Accept: application/vnd.github.raw' > /tmp/labels.sh
+          bash /tmp/labels.sh "$GH_REPO"
+          gh issue edit "$ISSUE" --remove-label factory:implement,factory:blocked --add-label factory:in-progress
+
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -141,22 +161,14 @@ jobs:
             -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
             push "https://github.com/$GH_REPO.git" "HEAD:refs/heads/$BRANCH"
 
-      # Before the first use of a label, and also for the report of a failed run.
-      - id: labels
-        name: Bring the repo's labels up to date
-        if: always()
-        env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
-        run: |
-          gh api repos/emepetres/factory/contents/scripts/labels.sh \
-            -H 'Accept: application/vnd.github.raw' > /tmp/labels.sh
-          bash /tmp/labels.sh "$GH_REPO"
-
+      # Assigned to whoever asked for it, so that somebody owns it. The label starts
+      # the review.
       - id: pull-request
         name: Open the draft pull request
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           TITLE: ${{ github.event.issue.title }}
+          ASSIGNEE: ${{ github.event.sender.type == 'User' && github.event.sender.login || '' }}
           BASE_BRANCH: ${{ github.event.repository.default_branch }}
           EVIDENCE_URL: ${{ steps.evidence.outputs.artifact-url }}
         run: |
@@ -167,26 +179,27 @@ jobs:
             printf 'Closes #%s. Built by [this run](%s).\n' "$ISSUE" "$RUN_URL"
           } >> /tmp/pr-body.md
           url=$(gh pr create --draft --base "$BASE_BRANCH" --head "$BRANCH" \
-            --title "$TITLE" --body-file /tmp/pr-body.md --label factory:review)
+            --title "$TITLE" --body-file /tmp/pr-body.md --label factory:review \
+            ${ASSIGNEE:+--assignee "$ASSIGNEE"})
           echo "url=$url" >> "$GITHUB_OUTPUT"
 
       - id: report
         name: Report on the issue
         if: always()
         env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_TOKEN: ${{ steps.token.outputs.token || steps.label-token.outputs.token }}
           STATUS: ${{ job.status }}
           PR_URL: ${{ steps.pull-request.outputs.url }}
           STEPS: ${{ toJSON(steps) }}
         run: |
           if [ "$STATUS" = success ]; then
-            gh issue edit "$ISSUE" --remove-label factory:implement,factory:blocked
+            gh issue edit "$ISSUE" --remove-label factory:in-progress
             gh issue comment "$ISSUE" --body "Implemented in $PR_URL, by [this run]($RUN_URL)."
             exit
           fi
           failed=$(jq -r 'map_values(select(.outcome == "failure")) | keys_unsorted[0] // empty' <<<"$STEPS")
           if [ -n "$failed" ]; then what="failed at step \`$failed\`"; else what="was cancelled"; fi
-          gh issue edit "$ISSUE" --remove-label factory:implement --add-label factory:blocked
+          gh issue edit "$ISSUE" --remove-label factory:in-progress --add-label factory:blocked
           gh issue comment "$ISSUE" --body "[The run]($RUN_URL) $what. Any commits it made are in its \`commits\` artifact.
 
           To retry, add \`factory:implement\` again. It starts from scratch: edit this issue or comment on it to guide it."

@@ -1,0 +1,315 @@
+# The review task: from a pull request labelled `factory:review` to a verdict on
+# it, the fixes on its branch, and a pull request that is no longer a draft.
+# factory.yml calls it. Its prompt is tasks/review.md.
+#
+# GitHub starts no `pull_request` workflow while the pull request has conflicts:
+# the label then does nothing until they are solved and it is added again.
+name: Review
+
+on:
+  workflow_call:
+    inputs:
+      check:
+        description: The repo's check command. No fix is pushed unless it passes.
+        type: string
+        required: true
+    secrets:
+      HARNESS_CREDENTIAL:
+        required: true
+      FACTORY_APP_KEY:
+        required: true
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: review-pull-request-${{ github.event.pull_request.number }}
+    env:
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      BRANCH: ${{ github.event.pull_request.head.ref }}
+      BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+      FIXES_BRANCH: agent/review-${{ github.event.pull_request.number }}-${{ github.run_id }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    # Every step has an id: the report names the one that failed.
+    steps:
+      # Only for labels. The one that can push is created after the agent.
+      - id: label-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-issues: write
+          permission-pull-requests: write
+
+      # The request comes off now, so adding it again during the run queues another.
+      - id: start
+        name: Bring the repo's labels up to date and mark the start
+        env:
+          GH_TOKEN: ${{ steps.label-token.outputs.token }}
+        run: |
+          gh api repos/emepetres/factory/contents/scripts/labels.sh \
+            -H 'Accept: application/vnd.github.raw' > /tmp/labels.sh
+          bash /tmp/labels.sh "$GH_REPO"
+          gh pr edit "$PR" --remove-label factory:review,factory:blocked --add-label factory:in-progress
+
+      # The branch as it is now: the event may be old if this run was queued.
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Only what people with write association wrote. The factory's own comments
+      # are kept where one of them answered, or the answer would make no sense.
+      - id: sources
+        name: Write the spec, the comments and the prompt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr view "$PR" --json title,body,comments,reviews,closingIssuesReferences > /tmp/pr.json
+
+          for url in $(jq -r '.closingIssuesReferences[].url' /tmp/pr.json); do
+            gh issue view "$url" --json title,body,comments --jq '
+              "# \(.title)\n\n\(.body)\n",
+              (.comments[]
+                | select(.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"))
+                | "## Comment by \(.author.login), \(.createdAt)\n\n\(.body)\n")'
+          done > /tmp/issue.md
+          [ -s /tmp/issue.md ] ||
+            jq -r '"This pull request closes no issue. This is its own description.\n\n# \(.title)\n\n\(.body)"' \
+              /tmp/pr.json > /tmp/issue.md
+
+          jq -r '
+            (.comments + .reviews)
+            | map(select((.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) and .body != ""))
+            | sort_by(.createdAt // .submittedAt)[]
+            | "## Comment by \(.author.login), \(.createdAt // .submittedAt)\n\n\(.body)\n"
+            ' /tmp/pr.json > /tmp/comments.md
+          gh api --paginate --slurp "repos/$GH_REPO/pulls/$PR/comments" | jq -r '
+            def person: .author_association | IN("OWNER", "MEMBER", "COLLABORATOR");
+            add // [] | group_by(.in_reply_to_id // .id)[] | select(any(.[]; person))
+            | "## Thread on \(.[0].path), line \(.[0].line // .[0].original_line // "unknown")\n",
+              (.[] | select(person or .user.login == "carnero-factory[bot]")
+                | "\(.user.login), \(.created_at):\n\n\(.body)\n")
+            ' >> /tmp/comments.md
+
+          cat /tmp/issue.md /tmp/comments.md
+          gh api repos/emepetres/factory/contents/tasks/review.md \
+            -H 'Accept: application/vnd.github.raw' > /tmp/prompt.md
+
+      - id: setup
+        if: hashFiles('.github/actions/setup/action.yml') != ''
+        uses: ./.github/actions/setup
+
+      - id: browser
+        name: Install agent-browser
+        run: |
+          npm install --global --silent agent-browser@0.45.1
+          agent-browser install
+
+      - id: branch
+        name: Prepare the branch
+        run: |
+          git config user.name "carnero-factory[bot]"
+          git config user.email "375307605+carnero-factory[bot]@users.noreply.github.com"
+          git update-ref refs/factory/base "refs/remotes/origin/$BASE_BRANCH"
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - id: agent
+        uses: emepetres/factory/harness@main
+        timeout-minutes: 30
+        with:
+          prompt-file: /tmp/prompt.md
+          model: large
+          effort: medium
+          credential: ${{ secrets.HARNESS_CREDENTIAL }}
+
+      - id: verdict
+        name: The agent left a verdict, and its fixes on top of the branch
+        env:
+          REVIEWED: ${{ steps.branch.outputs.head }}
+        run: |
+          git log --oneline "$REVIEWED..HEAD"
+          [ -s /tmp/verdict.md ] ||
+            { echo "::error::The agent wrote no verdict."; exit 1; }
+          jq -es 'length == 1 and (.[0] | type == "array" and all(.[];
+              (.path | type == "string") and (.line | type == "number") and (.body | type == "string")))' \
+            /tmp/decisions.json ||
+            { echo "::error::decisions.json is missing or malformed."; exit 1; }
+          git merge-base --is-ancestor "$REVIEWED" HEAD ||
+            { echo "::error::The agent rewrote commits that were already there."; exit 1; }
+          [ -z "$(git status --porcelain)" ] ||
+            { git status --short; echo "::error::The agent left uncommitted changes."; exit 1; }
+
+      - id: check
+        name: The repo's check passes
+        env:
+          CHECK: ${{ inputs.check }}
+        run: bash -c "$CHECK"
+
+      - id: evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence
+          path: /tmp/evidence/
+          if-no-files-found: ignore
+
+      # Created after the agent: it lasts one hour, and the agent must not see it.
+      - id: token
+        if: always()
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+
+      # The lease only accepts the push if the branch is still the one reviewed. It
+      # overwrites nothing: the step above proved the fixes are on top of it.
+      - id: push
+        name: Push the fixes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REVIEWED: ${{ steps.branch.outputs.head }}
+        # No hooks: they are code the agent may have written, and the token is here.
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          remote="https://github.com/$GH_REPO.git"
+          with_auth() {
+            git -c core.hooksPath=/dev/null \
+              -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" "$@"
+          }
+
+          fixes=false
+          [ "$(git rev-parse HEAD)" = "$REVIEWED" ] || fixes=true
+          if $fixes && with_auth push --force-with-lease="refs/heads/$BRANCH:$REVIEWED" \
+            "$remote" "HEAD:refs/heads/$BRANCH"; then
+            exit
+          fi
+
+          now=$(with_auth ls-remote "$remote" "refs/heads/$BRANCH" | cut -f1)
+          if [ "$now" = "$REVIEWED" ]; then
+            $fixes || exit 0
+            echo "::error::GitHub refused the push, and not because the branch changed."
+            exit 1
+          fi
+          echo "::warning::$BRANCH changed during the run."
+          echo "moved=true" >> "$GITHUB_OUTPUT"
+          if $fixes; then
+            with_auth push "$remote" "HEAD:refs/heads/$FIXES_BRANCH"
+            # No branch any more: it was merged or closed meanwhile.
+            if [ -n "$now" ]; then base=$BRANCH; else base=$BASE_BRANCH; fi
+            echo "fixes-base=$base" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: fixes-pull-request
+        name: Open a pull request with the fixes that could not be pushed
+        if: steps.push.outputs.fixes-base != ''
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          FIXES_BASE: ${{ steps.push.outputs.fixes-base }}
+        run: |
+          url=$(gh pr create --base "$FIXES_BASE" --head "$FIXES_BRANCH" \
+            --title "Review fixes for #$PR" \
+            --body "The review of #$PR made these fixes, but \`$BRANCH\` changed while it ran. Merge this into \`$FIXES_BASE\` to keep them, or close it. Built by [this run]($RUN_URL).")
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      # One review, which neither approves nor blocks. GitHub rejects all of it if
+      # one comment is outside the diff, and may take a moment to see the push:
+      # after three attempts, the decisions go in the text.
+      - id: publish
+        name: Publish the verdict
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REVIEWED: ${{ steps.branch.outputs.head }}
+          MOVED: ${{ steps.push.outputs.moved }}
+          FIXES_URL: ${{ steps.fixes-pull-request.outputs.url }}
+          EVIDENCE_URL: ${{ steps.evidence.outputs.artifact-url }}
+        run: |
+          head=$(git rev-parse HEAD)
+          {
+            printf '\n\n---\n\n'
+            if [ "$MOVED" = true ]; then
+              printf '**The branch changed during this review, so its newest commits have not been reviewed.** '
+              [ -z "$FIXES_URL" ] || printf 'The fixes are in %s: merge it first if you want them. ' "$FIXES_URL"
+              printf "Then add \`factory:review\` again.\n\n"
+            fi
+            [ -z "$EVIDENCE_URL" ] || printf '[Download the screenshots](%s).\n\n' "$EVIDENCE_URL"
+            printf 'Reviewed at %s by [this run](%s).\n' "$REVIEWED" "$RUN_URL"
+          } > /tmp/footer.md
+
+          publish() { gh api "repos/$GH_REPO/pulls/$PR/reviews" --input /tmp/review.json --silent; }
+
+          if [ "$MOVED" != true ]; then
+            jq -n --arg head "$head" --slurpfile decisions /tmp/decisions.json \
+              --rawfile verdict /tmp/verdict.md --rawfile footer /tmp/footer.md '{
+                event: "COMMENT", commit_id: $head, body: ($verdict + $footer),
+                comments: ($decisions[0] | map({path, line, body, side: "RIGHT"}))
+              }' > /tmp/review.json
+            for _ in 1 2 3; do
+              if publish; then exit; fi
+              sleep 5
+            done
+            echo "::warning::GitHub rejected the comments on lines. The decisions go in the text."
+          fi
+
+          jq -n --arg blob "$GITHUB_SERVER_URL/$GH_REPO/blob/$head" --slurpfile decisions /tmp/decisions.json \
+            --rawfile verdict /tmp/verdict.md --rawfile footer /tmp/footer.md '
+              ($decisions[0] | map(
+                "- [`\(.path):\(.line)`](\($blob)/\(.path | split("/") | map(@uri) | join("/"))#L\(.line)): \(.body)")
+              | if length > 0 then "\n\n## Decisions\n\n" + join("\n") else "" end) as $text
+              | {event: "COMMENT", body: ($verdict + $text + $footer)}' > /tmp/review.json
+          publish
+
+      # Not a draft means a person can look at it, not that it is approved.
+      - id: ready
+        name: Mark the pull request ready
+        if: steps.push.outputs.moved != 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: gh pr ready "$PR"
+
+      - id: patches
+        name: Keep the commits of a failed run
+        if: ${{ !success() && steps.branch.outcome == 'success' }}
+        env:
+          REVIEWED: ${{ steps.branch.outputs.head }}
+        run: git format-patch --output-directory /tmp/commits "$REVIEWED..HEAD"
+      - id: upload-patches
+        if: ${{ !success() && steps.patches.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: commits
+          path: /tmp/commits/
+          if-no-files-found: ignore
+
+      - id: report
+        name: Report on the pull request
+        if: always()
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token || steps.label-token.outputs.token }}
+          STATUS: ${{ job.status }}
+          MOVED: ${{ steps.push.outputs.moved }}
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          if [ "$STATUS" = success ] && [ "$MOVED" != true ]; then
+            gh pr edit "$PR" --remove-label factory:in-progress
+            exit
+          fi
+          gh pr edit "$PR" --remove-label factory:in-progress --add-label factory:blocked
+          # The verdict already says what to do.
+          [ "$STATUS" != success ] || exit 0
+          failed=$(jq -r 'map_values(select(.outcome == "failure")) | keys_unsorted[0] // empty' <<<"$STEPS")
+          if [ -n "$failed" ]; then what="failed at step \`$failed\`"; else what="was cancelled"; fi
+          gh pr comment "$PR" --body "[The review run]($RUN_URL) $what. Any fixes it did not push are in its \`commits\` artifact.
+
+          To retry, add \`factory:review\` again. Comment here first to guide it."

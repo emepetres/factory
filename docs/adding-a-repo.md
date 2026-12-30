@@ -72,9 +72,10 @@ the app is added.
 
 Agree with Javi on a small, well-defined issue and add `factory:implement` to it.
 
-Done when the run opens a draft PR labelled `factory:review`. If it fails, its
-comment on the issue names the step. A failure at `token` means the app is not
-installed on the repo or its key is wrong.
+Done when the run opens a draft PR, and the review run that follows leaves its
+verdict there and marks it ready. If either fails, its comment on the issue or the
+PR names the step. A run that fails at `label-token` leaves no comment: the app is
+not installed on the repo or its key is wrong.
 
 ## 5. Add it to the list
 
