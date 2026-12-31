@@ -35,7 +35,9 @@ trade-off between two documented rules. Fix everything else, however large.
 
 When the change shows in the UI, check it in the running app with
 `agent-browser`. When your own fixes change the UI, save one after screenshot of
-each as a PNG in /tmp/evidence/, and name it in the verdict without embedding it.
+each as a PNG in /tmp/evidence/, named with letters, digits, `-` and `_` only. Show
+it in the verdict, next to the fix, by its absolute path:
+`![what it shows](/tmp/evidence/after.png)`. The workflow uploads it.
 
 ## What you leave
 

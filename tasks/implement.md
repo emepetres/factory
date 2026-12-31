@@ -36,6 +36,7 @@ Rules for the work:
 
 Write /tmp/pr-body.md with the `pr` skill: what the ticket asked for, what you
 built, what you deliberately left out, and any decision you made that the
-ticket left open. In its Evidence section, list each screenshot by file name
-and say what it shows, without embedding it. The workflow uploads them and adds
-the link, and it also adds the `Closes` line: leave that one out.
+ticket left open. In its Evidence section, show each screenshot by its absolute
+path, with what it shows as the alt text: `![what it shows](/tmp/evidence/after.png)`.
+Name the files with letters, digits, `-` and `_` only. The workflow uploads them,
+and it also adds the `Closes` line: leave that one out.
