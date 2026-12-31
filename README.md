@@ -12,6 +12,8 @@ pull requests, on GitHub Actions. Under construction.
 - `scripts/labels.sh`: defines the factory's labels. Every run brings those of its
   repo up to date.
 - `scripts/ticket.sh`: prints an issue with the comments that tasks may read.
+- `scripts/upload-images.sh`: uploads the screenshots that a text shows.
+- `docs/`: how to add a repo and how to maintain the factory.
 - `repos.txt`: lists the repos that use the factory, for whoever has to change
   something in all of them. No run reads it.
 - `GLOSSARY.md`: what the words mean here.

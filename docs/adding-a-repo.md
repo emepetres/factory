@@ -64,9 +64,14 @@ dates in `gh secret list`.
 **The app.** **Javi** opens <https://github.com/settings/installations>, configures
 `carnero-factory` and adds the repo to its selected repositories.
 
+**The images token.** **Javi** opens
+<https://github.com/settings/personal-access-tokens>, edits
+`carnero-factory-images` and adds the repo to its selected repositories. The
+token itself stays the same.
+
 Done when the mutation answered `COLLABORATORS_ONLY`, `gh secret list -R $REPO`
-shows `HARNESS_CREDENTIAL` and `FACTORY_APP_KEY` updated just now, and Javi says
-the app is added.
+shows `HARNESS_CREDENTIAL`, `FACTORY_APP_KEY` and `FACTORY_IMAGES_TOKEN` updated
+just now, and Javi says that the repo is added to the app and to the token.
 
 ## 4. Prove it with a real issue
 
@@ -75,7 +80,8 @@ Agree with Javi on a small, well-defined issue and add `factory:implement` to it
 Done when the run opens a draft PR, and the review run that follows leaves its
 verdict there and marks it ready. If either fails, its comment on the issue or the
 PR names the step. If the step is `token`, the app is
-not installed on the repo or its key is wrong.
+not installed on the repo or its key is wrong. If a text says that some images
+could not be uploaded, see [the images token](maintaining.md#the-images-token).
 
 ## 5. Add it to the list
 
@@ -83,7 +89,7 @@ Add `owner/name` to `repos.txt`, in a PR to this repo.
 
 ## Leaving
 
-Delete the caller, the two secrets and the `factory:` labels from the repo. The
+Delete the caller, the three secrets and the `factory:` labels from the repo. The
 other labels in `scripts/labels.sh` may be in use without the factory: ask first.
-**Javi** removes it from the app's selected repositories. Then take it off
-`repos.txt`.
+**Javi** removes it from the selected repositories of the app and of the images
+token. Then take it off `repos.txt`.

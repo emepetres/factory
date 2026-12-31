@@ -31,8 +31,10 @@ copy is kept, so write throwaway tests and code freely. You have no GitHub token
    - Find the files and lines the change would touch. Whoever builds it starts
      from there.
    - When it shows in the UI, save a screenshot as
-     /tmp/evidence/<issue number>-<name>.png, and name it in the comment without
-     embedding it. Screenshots are public: no secrets in them.
+     /tmp/evidence/<issue number>-<name>.png, with letters, digits, `-` and `_`
+     only in the name. Show it in the comment by its absolute path:
+     `![what it shows](/tmp/evidence/12-now.png)`. The workflow uploads it.
+     Screenshots are public: no secrets in them.
 
 3. **Duplicates.** An issue is a duplicate when the same change solves both.
    Confirm it in the code, not in the wording. Issues that need separate changes

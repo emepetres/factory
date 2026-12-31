@@ -20,6 +20,9 @@ on:
         required: true
       FACTORY_APP_KEY:
         required: true
+      FACTORY_IMAGES_TOKEN:
+        description: Without it, texts name their screenshots instead of showing them.
+        required: false
 
 permissions:
   contents: read
@@ -173,6 +176,14 @@ jobs:
           name: plan
           path: /tmp/plan
 
+      - id: download-evidence
+        if: needs.explore.outputs.evidence-url != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: evidence
+          path: /tmp/evidence
+
       # All of it or nothing. Each rule says what is wrong, so no output is good.
       - id: check
         name: The plan is complete and only closes what it may
@@ -217,11 +228,16 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           LABELS_TOKEN: ${{ github.token }}
+          IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
           SINCE: ${{ needs.start.outputs.since }}
           EVIDENCE_URL: ${{ needs.explore.outputs.evidence-url }}
         run: |
           plan=/tmp/plan/plan.json
           build="add \`factory:implement\` to build it. Unless you comment otherwise first, that accepts the proposal and the recommended answers"
+
+          gh api repos/emepetres/factory/contents/scripts/upload-images.sh \
+            -H 'Accept: application/vnd.github.raw' > /tmp/upload-images.sh ||
+            echo "::warning::Could not get upload-images.sh: the texts go out without images."
 
           entry() { jq -r --argjson n "$1" ".[] | select(.number == \$n) | $2" "$plan"; }
           footer() {
@@ -252,9 +268,11 @@ jobs:
               ready-for-human) next="A person has to do this one." ;;
               ready-to-close) next="Close it if you agree." ;;
             esac
+            entry "$n" .comment > /tmp/findings.md
+            bash /tmp/upload-images.sh /tmp/findings.md || echo "::warning::The screenshots of #$n were not uploaded."
             {
               printf '<!-- factory:findings -->\n'
-              entry "$n" .comment
+              cat /tmp/findings.md
               duplicates "$n"
               footer "$next"
             } > /tmp/comment.md

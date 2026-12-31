@@ -18,6 +18,9 @@ on:
         required: true
       FACTORY_APP_KEY:
         required: true
+      FACTORY_IMAGES_TOKEN:
+        description: Without it, texts name their screenshots instead of showing them.
+        required: false
 
 # Labels move with the workflow's own token, because GitHub starts no run for what
 # it does: with the app's, each one would leave a skipped run in the repo's list.
@@ -214,6 +217,20 @@ jobs:
             --title "Review fixes for #$PR" \
             --body "The review of #$PR made these fixes, but \`$BRANCH\` changed while it ran. Merge this into \`$FIXES_BASE\` to keep them, or close it. Built by [this run]($RUN_URL).")
           echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      # A step of its own, so that no other gets this token. If it fails, the text
+      # goes out without images: they are not worth losing the run.
+      - id: images
+        name: Upload the screenshots that the text shows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
+        run: |
+          {
+            gh api repos/emepetres/factory/contents/scripts/upload-images.sh \
+              -H 'Accept: application/vnd.github.raw' > /tmp/upload-images.sh &&
+              bash /tmp/upload-images.sh /tmp/verdict.md
+          } || echo "::warning::The screenshots were not uploaded."
 
       # One review, which neither approves nor blocks. GitHub rejects all of it if
       # one comment is outside the diff, and may take a moment to see the push:

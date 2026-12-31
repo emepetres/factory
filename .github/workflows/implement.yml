@@ -15,6 +15,9 @@ on:
         required: true
       FACTORY_APP_KEY:
         required: true
+      FACTORY_IMAGES_TOKEN:
+        description: Without it, texts name their screenshots instead of showing them.
+        required: false
 
 # Labels move with the workflow's own token, because GitHub starts no run for what
 # it does: with the app's, each one would leave a skipped run in the repo's list.
@@ -150,6 +153,20 @@ jobs:
           git -c core.hooksPath=/dev/null \
             -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
             push "https://github.com/$GH_REPO.git" "HEAD:refs/heads/$BRANCH"
+
+      # A step of its own, so that no other gets this token. If it fails, the text
+      # goes out without images: they are not worth losing the run.
+      - id: images
+        name: Upload the screenshots that the text shows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
+        run: |
+          {
+            gh api repos/emepetres/factory/contents/scripts/upload-images.sh \
+              -H 'Accept: application/vnd.github.raw' > /tmp/upload-images.sh &&
+              bash /tmp/upload-images.sh /tmp/pr-body.md
+          } || echo "::warning::The screenshots were not uploaded."
 
       # Assigned to whoever asked for it, so that somebody owns it. The label starts
       # the review, so the app has to be the one that adds it.
