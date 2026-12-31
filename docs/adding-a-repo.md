@@ -31,8 +31,8 @@ How a repo joins the factory. You do every step except those marked **Javi**.
 
 Done when CI passes on the PR, running the check command through the setup action.
 
-**Javi** approves the PR in the conversation. Then you merge it: `issues` workflows
-only run from the default branch.
+Then merge it, without waiting for Javi: `issues` workflows only run from the default
+branch.
 
 ## 3. Configure GitHub
 
