@@ -2,22 +2,12 @@
 
 The software factory that works on my repos.
 
+The terms of Matt Pocock's
+[software-factory skill](https://github.com/mattpocock/skills/blob/main/skills/in-progress/software-factory/SKILL.md)
+apply here, such as task, run, trigger and runner. Read it first: it wins over this
+file, which only adds the terms it does not cover.
+
 ## Language
-
-**Task**:
-A kind of work the factory performs, defined once and run many times: implement, review, explore.
-_Avoid_: flow, job, workflow (a workflow is the GitHub Actions file that wires a task up)
-
-**Run**:
-One execution of a task on one runner, from its trigger to its finish.
-_Avoid_: session, execution
-
-**Trigger**:
-The event that starts a run: a label, a clock, or another run.
-
-**Runner**:
-The disposable machine a run executes on.
-_Avoid_: server, sandbox, box
 
 **Chain**:
 A series of runs in which each one triggers the next.
