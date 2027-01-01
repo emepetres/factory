@@ -63,8 +63,10 @@ no repository access beyond public ones, and only the account permission
 **`copilot-byok`.** A Copilot
 [`providers.json`](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-byok-models)
 whose models have the ids `large`, `standard` and `small`, each with the name the
-provider knows it by in `wireModel`. Set the real limits of each model. Runs hide the
-URL and the key in their logs.
+provider knows it by in `wireModel`. Set the real limits of each model. Each one needs
+tool calls and the efforts `low`, `medium` and `high`, and `large` also needs images:
+the tasks look at screenshots. Runs hide the URL and the key in their logs, and use
+nothing of GitHub's Copilot service.
 
 ```json
 {
@@ -83,8 +85,9 @@ URL and the key in their logs.
 
 GPT models may need `"wireApi": "responses"` in the provider.
 
-The harness check has secrets of its own in this repo: `HARNESS_CREDENTIAL` for Claude
-and `HARNESS_CREDENTIAL_COPILOT` for Copilot. **Javi** pastes each one when this asks:
+The harness check has secrets of its own in this repo: `HARNESS_CREDENTIAL` for
+`claude`, `HARNESS_CREDENTIAL_COPILOT` for `copilot` and `HARNESS_CREDENTIAL_BYOK` for
+`copilot-byok`, whose JSON goes in one line. **Javi** pastes each one when this asks:
 
 ```bash
 gh secret set HARNESS_CREDENTIAL_COPILOT -R emepetres/factory

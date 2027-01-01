@@ -14,6 +14,8 @@ if [[ $CREDENTIAL == "{"* ]]; then
   [ -n "$model" ] || fail "the credential declares no model with the id '$MODEL'"
   export COPILOT_PROVIDERS_CONFIG="$work/providers.json"
   (umask 077 && printf '%s' "$CREDENTIAL" >"$COPILOT_PROVIDERS_CONFIG")
+  # Otherwise, where it finds a GitHub login, some subagents use GitHub's models.
+  export COPILOT_OFFLINE=true
 else
   # Not Claude's: on Copilot, its large model costs twice as much as this one.
   case "$MODEL" in
