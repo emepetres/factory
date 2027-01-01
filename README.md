@@ -3,6 +3,18 @@
 My software factory: agents that turn labelled issues in my repos into reviewed
 pull requests, on GitHub Actions. Under construction.
 
+## Tasks
+
+![How the tasks connect](docs/tasks/overview.excalidraw.png)
+
+| Task | Starts with | What it leaves |
+|---|---|---|
+| [Explore](docs/tasks/explore.md) | `factory:explore` on an issue | What the issue really needs, and a label that says what comes next |
+| [Implement](docs/tasks/implement.md) | `factory:implement` on an issue | A draft pull request, which starts the review |
+| [Review](docs/tasks/review.md) | `factory:review` on a pull request | Its fixes, and a verdict with the decisions left for a person |
+
+## What is here
+
 - `harness/`: the action that runs a coding agent on a prompt file: Claude Code or
   Copilot CLI, whichever the repo's credential belongs to. Another agent is another
   script here.
@@ -14,7 +26,7 @@ pull requests, on GitHub Actions. Under construction.
   repo up to date.
 - `scripts/ticket.sh`: prints an issue with the comments that tasks may read.
 - `scripts/upload-images.sh`: uploads the screenshots that a text shows.
-- `docs/`: how to add a repo and how to maintain the factory.
+- `docs/`: what each task does, how to add a repo and how to maintain the factory.
 - `repos.txt`: lists the repos that use the factory and the credential of each, for
   whoever has to change something in all of them. No run reads it.
 - `GLOSSARY.md`: what the words mean here.
