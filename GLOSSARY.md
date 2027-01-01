@@ -32,3 +32,15 @@ _Avoid_: token, API key, as names for all of them
 **Caller**:
 The one workflow a repo carries to reach the factory. It names no task.
 _Avoid_: door, trigger
+
+**Spec**:
+An issue that describes a whole feature, too big for one run. Its tickets are its sub-issues, and each one says which others block it.
+_Avoid_: epic, PRD, parent issue
+
+**Integration branch**:
+The one branch where the tickets of a spec come together before any of them reaches the default branch.
+_Avoid_: feature branch, spec branch
+
+**Wave**:
+The tickets of a spec that nothing blocks at a given moment, built at the same time and integrated together before the next ones start.
+_Avoid_: batch (the issues that one explore run takes), frontier, round
