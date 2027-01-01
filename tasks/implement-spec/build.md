@@ -7,6 +7,10 @@ Read:
   findings of the explore task, if it ran.
 - /tmp/spec.md: the spec it belongs to, for context only. It says what your ticket is
   for, and what is not yours to build.
+- /tmp/notes.md: notes on the code that the spec touches, written for every implementer
+  before the first ticket, and maybe corrected by a person since. Start from them instead
+  of exploring again, and use the names they fix: other tickets count on those. They are
+  context too, not work to do. Where the code says otherwise, the code wins.
 - AGENTS.md, and CODING_STANDARDS.md if the repository has one.
 
 Build your ticket and nothing else. What the spec asks for and your ticket does not

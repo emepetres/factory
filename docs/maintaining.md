@@ -20,8 +20,9 @@ real secrets and spends its quota: keep the tickets tiny. Everything is public.
 
 1. Run the tests and `actionlint`, then push your factory branch. The trial takes every
    file of the task from that branch, except the review, which runs from `main`.
-2. In the repo, create a throwaway spec and its tickets, and link them. `$ID` is the
-   `id` of an issue, not its number:
+2. In the repo, create a throwaway spec and its tickets, and link them. Without tickets,
+   the first run creates them: delete those too at the end. `$ID` is the `id` of an
+   issue, not its number:
 
    ```bash
    gh api repos/$REPO/issues -f title="Trial: ..." -f body="..." --jq '"\(.number) \(.id)"'

@@ -1,5 +1,7 @@
 # The implement-spec task: builds the tickets of a spec, wave by wave, on one
-# integration branch with one draft pull request. Each run does one wave: `plan` takes
+# integration branch with one draft pull request. The first run also prepares the spec:
+# `prepare` leaves notes for the implementers, and the tickets if there are none, and
+# `publish` puts them on GitHub. Each run does one wave: `plan` takes
 # the tickets that nothing blocks, `build` builds them at the same time, and
 # `integrate` merges them, closes them and starts the next run by adding the label
 # again. When no ticket is left, `integrate` hands the pull request to the review.
@@ -44,17 +46,15 @@ env:
   RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
 jobs:
-  plan:
+  start:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       issues: write
     outputs:
-      result: ${{ steps.plan.outputs.result }}
-      wave: ${{ steps.plan.outputs.wave }}
-      from: ${{ steps.plan.outputs.from }}
-      base: ${{ steps.plan.outputs.base }}
+      prepare: ${{ steps.state.outputs.prepare }}
+      split: ${{ steps.state.outputs.split }}
     steps:
       - &factory
         name: Get the factory's files at the commit of this workflow
@@ -77,6 +77,156 @@ jobs:
           bash /tmp/factory/scripts/labels.sh "$GH_REPO"
           gh issue edit "$SPEC" --add-label factory:in-progress \
             --remove-label factory:implement-spec,factory:blocked,ready-for-agent,needs-grilling,needs-info,ready-for-human,ready-to-close
+
+      # Only while the spec has no notes and there is something to build.
+      - id: state
+        name: See if the spec has to be prepared
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash /tmp/factory/scripts/spec.sh "$GH_REPO" "$SPEC" > /tmp/spec.json
+          notes=$(bash /tmp/factory/scripts/notes.sh "$GH_REPO" "$SPEC")
+          prepare=false
+          [ -n "$notes" ] || prepare=$(jq '.state == "OPEN" and
+            (.tickets == [] or any(.tickets[]; .state == "OPEN"))' /tmp/spec.json)
+          {
+            echo "prepare=$prepare"
+            echo "split=$(jq '.tickets == []' /tmp/spec.json)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # The agent works in a job of its own that never gets the app's key. What it leaves is
+  # only a proposal: `publish` checks it, and runs nothing of the repo's.
+  prepare:
+    needs: start
+    if: needs.start.outputs.prepare == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+    env:
+      SPLIT: ${{ needs.start.outputs.split }}
+    steps:
+      - *factory
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.DEFAULT_BRANCH }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Take the integration branch, if there is one
+        run: |
+          ! git rev-parse --verify --quiet "origin/$BRANCH" || git switch --detach "origin/$BRANCH"
+
+      - name: Write the spec, its tickets and the prompt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir /tmp/preparation
+          bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$SPEC" > /tmp/spec.md
+          cat /tmp/spec.md
+          cp /tmp/factory/tasks/implement-spec/prepare.md /tmp/prompt.md
+          if [ "$SPLIT" = true ]; then
+            cat /tmp/factory/tasks/implement-spec/split.md >> /tmp/prompt.md
+          else
+            bash /tmp/factory/scripts/spec.sh "$GH_REPO" "$SPEC" > /tmp/spec.json
+            for ticket in $(jq '.tickets[].number' /tmp/spec.json); do
+              bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$ticket"
+            done > /tmp/tickets.md
+            cat /tmp/tickets.md
+          fi
+
+      - if: hashFiles('.github/actions/setup/action.yml') != ''
+        uses: ./.github/actions/setup
+
+      - name: Agent
+        uses: $/harness
+        timeout-minutes: 30
+        with:
+          prompt-file: /tmp/prompt.md
+          model: large
+          effort: medium
+          credential: ${{ secrets.HARNESS_CREDENTIAL }}
+
+      - name: Hand over the preparation
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preparation
+          path: /tmp/preparation/
+          if-no-files-found: error
+          overwrite: true
+
+  # The notes go last: while there are none, adding the label again prepares the spec.
+  publish:
+    needs: [start, prepare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    env:
+      SPLIT: ${{ needs.start.outputs.split }}
+    steps:
+      - *factory
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: preparation
+          path: /tmp/preparation
+
+      - name: The notes and the tickets are well formed
+        run: |
+          [ "$SPLIT" = false ] || split=--split
+          python3 /tmp/factory/scripts/preparation.py /tmp/preparation ${split:-}
+
+      - id: token
+        name: Get the app's token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-issues: write
+
+      - id: tickets
+        name: Create the tickets
+        if: needs.start.outputs.split == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          LABELS_TOKEN: ${{ github.token }}
+        run: bash /tmp/factory/scripts/create-tickets.sh "$SPEC" /tmp/preparation/tickets.json /tmp/created.txt
+
+      # A step of its own, so that it also runs when the run is cancelled.
+      - name: Take back a breakdown that is not whole
+        if: always() && (steps.tickets.outcome == 'failure' || steps.tickets.outcome == 'cancelled')
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: bash /tmp/factory/scripts/remove-tickets.sh "$SPEC" /tmp/created.txt
+
+      - name: Publish the notes
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: bash /tmp/factory/scripts/publish-notes.sh "$SPEC" /tmp/preparation/notes.md
+
+  # `prepare` and `publish` are skipped in most waves, and GitHub would skip with them
+  # every job behind whose `if` does not ask how the others ended.
+  plan:
+    needs: publish
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      result: ${{ steps.plan.outputs.result }}
+      wave: ${{ steps.plan.outputs.wave }}
+      from: ${{ steps.plan.outputs.from }}
+      base: ${{ steps.plan.outputs.base }}
+    steps:
+      - *factory
 
       # `base` is where every ticket of the wave starts from, and `from` its branch.
       - id: plan
@@ -115,7 +265,7 @@ jobs:
   build:
     name: "build #${{ matrix.ticket }}"
     needs: plan
-    if: needs.plan.outputs.result == 'build'
+    if: ${{ !failure() && !cancelled() && needs.plan.outputs.result == 'build' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -139,13 +289,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Write the spec, the ticket and the prompt
+      - name: Write the spec, the ticket, the notes and the prompt
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$SPEC" > /tmp/spec.md
           bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$TICKET" > /tmp/ticket.md
-          cat /tmp/spec.md /tmp/ticket.md
+          bash /tmp/factory/scripts/notes.sh "$GH_REPO" "$SPEC" > /tmp/notes.md
+          cat /tmp/spec.md /tmp/ticket.md /tmp/notes.md
           cp /tmp/factory/tasks/implement-spec/build.md /tmp/prompt.md
 
       - if: hashFiles('.github/actions/setup/action.yml') != ''
