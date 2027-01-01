@@ -23,13 +23,16 @@ for repo in $(cut -d' ' -f1 repos.txt); do bash scripts/labels.sh "$repo"; done
 
 ## When the nightly run stops
 
-In a public repo, GitHub turns the caller's clock off after 60 days without activity,
-and with it every task of the factory there, because it disables the whole workflow. Turn
-it on again:
+In a public repo, GitHub disables workflows with a clock after 60 days without activity.
+The caller is a single workflow, so labels probably stop starting tasks too, although
+GitHub does not say so. New activity may not be enough to turn it on again: do it by hand.
 
 ```bash
 gh workflow enable factory.yml -R <repo>
 ```
+
+A commit that changes the `cron` line of the caller also does it, if its author can write
+to the repo.
 
 ## Secrets
 
