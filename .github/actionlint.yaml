@@ -1,0 +1,8 @@
+# What actionlint 1.7.12 does not know yet: `job.workflow_*`
+# (https://github.com/rhysd/actionlint/issues/757) and `uses: $/`
+# (https://github.com/rhysd/actionlint/issues/711).
+paths:
+  .github/workflows/**/*.yml:
+    ignore:
+      - 'property "workflow_(sha|repository)" is not defined in object type'
+      - 'specifying action "\$/.+" in invalid format because ref is missing'

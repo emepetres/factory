@@ -47,6 +47,21 @@ jobs:
       FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
       FACTORY_IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
 
+  # One wave at a time for each spec. The group is here so that it covers the whole
+  # task: the label that starts the next wave is added by a run that has not ended.
+  implement-spec:
+    if: github.event_name == 'issues' && github.event.label.name == 'factory:implement-spec'
+    concurrency:
+      group: implement-spec-${{ github.event.issue.number }}
+    uses: ./.github/workflows/implement-spec.yml
+    with:
+      spec: ${{ github.event.issue.number }}
+      check: ${{ inputs.check }}
+    secrets:
+      HARNESS_CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
+      FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
+      FACTORY_IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
+
   # Not from forks: GitHub gives their runs no secrets.
   review:
     if: >-
