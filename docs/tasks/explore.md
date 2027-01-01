@@ -55,3 +55,31 @@ run. To retry, add `factory:explore` again. Comment on the issue first to guide 
 ## Where it is defined
 
 [Prompt](../../tasks/explore.md) and [workflow](../../.github/workflows/explore.yml).
+
+## In detail
+
+Every step of the workflow, by its id. It has three jobs: `start` takes the batch,
+`explore` finds out what each issue needs, and `finish` writes it on the issues.
+
+![From the label to the plan](explore-detailed-1.excalidraw.png)
+
+![From the plan to the issues](explore-detailed-2.excalidraw.png)
+
+- **Jobs**: nobody has approved these issues, so the agent works in a job that can only
+  read and never gets the app's key. The other two write, and run nothing of the
+  repo's.
+- **Agent**: the [harness](../../harness/) picks Claude Code or Copilot CLI from the
+  repo's credential, and gives it the prompt and Matt Pocock's skills. It leaves
+  `/tmp/plan.json`, with an outcome or a duplicate for each issue, and the screenshots
+  in `/tmp/evidence/`.
+- **Check of the plan**: it needs one entry for each issue of the batch. A duplicate
+  has to point at an open issue; if that one is in the batch, it has to be older and
+  not a duplicate itself. An issue that a person reopened cannot be a duplicate. If
+  anything is wrong, nothing is published.
+- **Tokens**: the app's token comments and closes. The workflow's own moves the labels,
+  because GitHub starts no run for what it does.
+- **Failures of `finish`**: if `token` or `download` fails, nothing is published and it
+  goes to `report` too. That one then comments with the workflow's own token if there
+  is none from the app.
+- **Time**: 10 minutes for `start`, 60 for `explore`, 45 of them for the agent at most,
+  and 15 for `finish`.

@@ -38,10 +38,29 @@ which builds the issue again on a branch and a pull request of its own.
 ## When it fails
 
 The issue gets `factory:blocked` and a comment that names the step that failed. Any
-commits are in the `commits` artifact of the run. To retry, add `factory:implement`
-again. It starts from scratch: edit the issue or comment on it first to guide it.
+commits are in the `commits` artifact of the run, unless it failed while publishing
+them. To retry, add `factory:implement` again. It starts from scratch: edit the issue
+or comment on it first to guide it.
 
 ## Where it is defined
 
 [Prompt](../../tasks/implement.md) and
 [workflow](../../.github/workflows/implement.yml).
+
+## In detail
+
+Every step of the workflow, by its id. It is a single job.
+
+![Every step of the implement task](implement-detailed.excalidraw.png)
+
+- **Agent**: the [harness](../../harness/) picks Claude Code or Copilot CLI from the
+  repo's credential, and gives it the prompt and Matt Pocock's skills. It leaves its
+  commits, `/tmp/pr-body.md` and the screenshots in `/tmp/evidence/`.
+- **Tokens**: the agent gets none for GitHub. The app's token pushes the branch, opens
+  the pull request and comments. Its label starts the review, because GitHub starts no
+  run for what the workflow's own token does. That one moves the labels of the issue,
+  so that they start nothing.
+- **Time**: 60 minutes for the job, 45 of them for the agent at most.
+- **Commits of a failed run**: they are kept when the failure comes between the agent
+  and `evidence`. If `push` itself fails, they are lost. If `pull-request` fails, they
+  are already on the branch.

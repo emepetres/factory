@@ -52,3 +52,24 @@ Any fixes it did not push are in the `commits` artifact of the run. To retry, ad
 ## Where it is defined
 
 [Prompt](../../tasks/review.md) and [workflow](../../.github/workflows/review.yml).
+
+## In detail
+
+Every step of the workflow, by its id. It is a single job.
+
+![From the label to a checked verdict](review-detailed-1.excalidraw.png)
+
+![Publishing the verdict](review-detailed-2.excalidraw.png)
+
+- **Agent**: the [harness](../../harness/) picks Claude Code or Copilot CLI from the
+  repo's credential, and gives it the prompt and Matt Pocock's skills. It leaves its
+  fixes as commits, `/tmp/verdict.md`, `/tmp/decisions.json` and the screenshots in
+  `/tmp/evidence/`.
+- **Push**: it only goes through if the branch is still at the commit that was reviewed
+  (`--force-with-lease`), and `verdict` has checked that the fixes are on top of it. If
+  GitHub refuses it for another reason, the step fails. If the branch is gone, the pull
+  request with the fixes goes to the base branch.
+- **Tokens**: the agent gets none for GitHub. The app's token pushes, publishes the
+  verdict and comments. The workflow's own moves the labels, because GitHub starts no
+  run for what it does.
+- **Time**: 45 minutes for the job, 30 of them for the agent at most.
