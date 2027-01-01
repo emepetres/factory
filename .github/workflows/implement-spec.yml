@@ -1,10 +1,12 @@
 # The implement-spec task: builds the tickets of a spec, wave by wave, on one
 # integration branch with one draft pull request. The first run also prepares the spec:
 # `prepare` leaves notes for the implementers, and the tickets if there are none, and
-# `publish` puts them on GitHub. Each run does one wave: `plan` takes
-# the tickets that nothing blocks, `build` builds them at the same time, and
-# `integrate` merges them, closes them and starts the next run by adding the label
-# again. When no ticket is left, `integrate` hands the pull request to the review.
+# `publish` puts them on GitHub. Each run does one wave: `plan` takes the tickets that
+# nothing blocks, `build` builds them at the same time, `collect` sets aside those that
+# failed, and `integrate` merges the others, closes them and starts the next run by
+# adding the label again. When no ticket is left, `integrate` hands the pull request to
+# the review. When something needs a person, `report` says on the spec what, and adding
+# the label again resumes from there.
 # factory.yml calls it, one run at a time for each spec. Its prompts are in
 # tasks/implement-spec/.
 #
@@ -52,7 +54,9 @@ jobs:
     permissions:
       contents: read
       issues: write
+      pull-requests: write
     outputs:
+      resumed: ${{ steps.start.outputs.resumed }}
       prepare: ${{ steps.state.outputs.prepare }}
       split: ${{ steps.state.outputs.split }}
     steps:
@@ -69,14 +73,14 @@ jobs:
           mkdir /tmp/factory
           gh api "repos/$FACTORY/tarball/$COMMIT" | tar xz -C /tmp/factory --strip-components=1
 
-      # The request comes off now, so adding it again during the run queues another.
-      - name: Bring the repo's labels up to date and mark the start
+      - id: start
+        name: Bring the repo's labels up to date and mark the start
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           bash /tmp/factory/scripts/labels.sh "$GH_REPO"
-          gh issue edit "$SPEC" --add-label factory:in-progress \
-            --remove-label factory:implement-spec,factory:blocked,ready-for-agent,needs-grilling,needs-info,ready-for-human,ready-to-close
+          bash /tmp/factory/scripts/start.sh "$SPEC" "$BRANCH" | tee -a "$GITHUB_OUTPUT"
 
       # Only while the spec has no notes and there is something to build.
       - id: state
@@ -211,10 +215,11 @@ jobs:
         run: bash /tmp/factory/scripts/publish-notes.sh "$SPEC" /tmp/preparation/notes.md
 
   # `prepare` and `publish` are skipped in most waves, and GitHub would skip with them
-  # every job behind whose `if` does not ask how the others ended.
+  # every job behind whose `if` does not ask how the others ended. Asking for `failure()`
+  # is not enough here: one that ran out of time neither failed nor cancels the run.
   plan:
-    needs: publish
-    if: ${{ !failure() && !cancelled() }}
+    needs: [start, publish]
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || needs.start.outputs.prepare == 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -222,13 +227,15 @@ jobs:
       issues: write
     outputs:
       result: ${{ steps.plan.outputs.result }}
+      why: ${{ steps.plan.outputs.why }}
       wave: ${{ steps.plan.outputs.wave }}
       from: ${{ steps.plan.outputs.from }}
       base: ${{ steps.plan.outputs.base }}
     steps:
       - *factory
 
-      # `base` is where every ticket of the wave starts from, and `from` its branch.
+      # `base` is where every ticket of the wave starts from, and `from` its branch. If
+      # `result` is `stop`, `why` is what the spec has to say.
       - id: plan
         name: Decide the wave
         shell: bash
@@ -247,19 +254,29 @@ jobs:
           }
           from=$BRANCH
           base=$(tip "$BRANCH")
+          why=
+          if [ "$(jq -r .state /tmp/spec.json)" = CLOSED ]; then
+            result=stop
+            why="It is closed, so there is nothing to build. To carry on, reopen it."
+          elif [ "$result" = stop ]; then
+            why=$(python3 /tmp/factory/scripts/explain.py "$BRANCH" < /tmp/plan.json)
+          elif jq -e '.tickets == []' /tmp/spec.json > /dev/null; then
+            result=stop
+            why="It has no tickets. To have it split into tickets again, delete the comment with its notes. Otherwise, add them yourself as sub-issues."
+          elif [ "$result" = finish ] && [ -z "$base" ]; then
+            result=stop
+            why="It has no open ticket and there is no branch \`$BRANCH\`, so there is nothing to build. To carry on, reopen its tickets or add one."
+          fi
           if [ -z "$base" ]; then
-            [ "$result" != finish ] ||
-              { echo "::error::No ticket is open and $BRANCH does not exist: there is nothing to build."; exit 1; }
             from=$DEFAULT_BRANCH
             base=$(tip "$DEFAULT_BRANCH")
           fi
-          [ "$result" != stop ] ||
-            { echo "::error::There are open tickets, and none can be built."; exit 1; }
           {
             echo "result=$result"
             echo "wave=$(jq -c '.wave // []' /tmp/plan.json)"
             echo "from=$from"
             echo "base=$base"
+            printf 'why<<END_OF_WHY\n%s\nEND_OF_WHY\n' "$why"
           } | tee -a "$GITHUB_OUTPUT"
 
   build:
@@ -308,7 +325,8 @@ jobs:
           npm install --global --silent agent-browser@0.45.1
           agent-browser install
 
-      - name: Open the branch
+      - id: branch
+        name: Open the branch
         run: |
           git config user.name "carnero-factory[bot]"
           git config user.email "375307605+carnero-factory[bot]@users.noreply.github.com"
@@ -376,11 +394,70 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  integrate:
+      # Also when the job runs out of time or is cancelled.
+      - id: patches
+        name: Keep the commits of a ticket that failed
+        if: ${{ !success() && steps.branch.outcome == 'success' }}
+        run: git format-patch --output-directory /tmp/commits "$BASE..HEAD"
+      - if: ${{ !success() && steps.patches.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: commits-${{ matrix.ticket }}
+          path: /tmp/commits/
+          if-no-files-found: ignore
+          overwrite: true
+
+  # A ticket that failed does not stop the others. If the run is cancelled, this does not
+  # start: no ticket is to blame. One that ran out of time does not count as cancelled.
+  collect:
     needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.result == 'build' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    outputs:
+      built: ${{ steps.built.outputs.built }}
+    steps:
+      - *factory
+
+      - id: token
+        name: Get the app's token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-issues: write
+
+      - id: built
+        name: Set aside the tickets that failed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          LABELS_TOKEN: ${{ github.token }}
+          WAVE: ${{ needs.plan.outputs.wave }}
+        run: |
+          built=$(bash /tmp/factory/scripts/built.sh <<<"$WAVE")
+          echo "built=$built" | tee -a "$GITHUB_OUTPUT"
+
+      # With nothing to integrate, this is the run's last step. The next run finds what
+      # can still be built, or says what stops the spec.
+      - name: Start the next run if none was built
+        if: steps.built.outputs.built == '[]'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          LABELS_TOKEN: ${{ github.token }}
+        run: |
+          GH_TOKEN=$LABELS_TOKEN gh issue edit "$SPEC" --remove-label factory:in-progress
+          gh issue edit "$SPEC" --add-label factory:implement-spec
+
+  integrate:
+    needs: [plan, collect]
     if: >-
-      !failure() && !cancelled() &&
-      (needs.build.result == 'success' || needs.plan.outputs.result == 'finish')
+      !cancelled() && (needs.plan.outputs.result == 'finish' ||
+      (needs.collect.result == 'success' && needs.collect.outputs.built != '[]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -389,7 +466,8 @@ jobs:
       pull-requests: write
     env:
       RESULT: ${{ needs.plan.outputs.result }}
-      WAVE: ${{ needs.plan.outputs.wave }}
+      # Only the tickets that were built.
+      WAVE: ${{ needs.collect.outputs.built || '[]' }}
     steps:
       - *factory
 
@@ -493,39 +571,56 @@ jobs:
             gh issue edit "$SPEC" --add-label factory:implement-spec
           fi
 
+  # Whenever this run neither finished its work nor started another: the spec stops, or
+  # something failed, ran out of time or was cancelled. Cancelling does not stop a job
+  # with `always()`, so this one must never start the next wave.
   report:
-    needs: [plan, build, integrate]
-    if: failure()
+    needs: [plan, build, collect, integrate]
+    if: >-
+      always() && needs.integrate.result != 'success' &&
+      !(needs.collect.result == 'success' && needs.collect.outputs.built == '[]')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       actions: read
+      contents: read
       issues: write
+      pull-requests: write
     steps:
+      - *factory
+
+      - name: Mark the spec and its pull request as stopped
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash /tmp/factory/scripts/mark.sh "$SPEC" "$BRANCH" blocked
+
       - id: token
         name: Get the app's token
+        if: always()
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: Iv23ctOCST4eJJcGQcUk
           private-key: ${{ secrets.FACTORY_APP_KEY }}
           permission-issues: write
 
-      - name: Say on the spec what failed
+      - name: Say on the spec what stopped it
         if: always()
         shell: bash
         env:
           GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
           WORKFLOW_TOKEN: ${{ github.token }}
+          WHY: ${{ needs.plan.outputs.why }}
         run: |
-          GH_TOKEN=$WORKFLOW_TOKEN gh issue edit "$SPEC" --remove-label factory:in-progress --add-label factory:blocked
-          # The name of a job starts with those of the workflows that called this one.
-          failed=$(GH_TOKEN=$WORKFLOW_TOKEN gh api --paginate \
-            "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq '.jobs[]
-              | select(.conclusion == "failure")
-              | "- `\(.name | split(" / ") | last)`, at step `\(
-                  [.steps[] | select(.conclusion == "failure") | .name][0] // "unknown")`"') || true
-          gh issue comment "$SPEC" --body "[The run]($RUN_URL) failed, and the build of this spec stopped:
+          if [ -n "$WHY" ]; then
+            what="The build of this spec stopped, in [this run]($RUN_URL)."
+          else
+            what="[The run]($RUN_URL) failed or was cancelled, and the build of this spec stopped."
+            WHY=$(GH_TOKEN=$WORKFLOW_TOKEN bash /tmp/factory/scripts/jobs.sh | jq -r '.[] | select(.step)
+              | "- `\(.name)` \(if .conclusion == "failure" then "failed" else "was cancelled or ran out of time" end) at step `\(.step)`"') || true
+            WHY=${WHY:-"- GitHub does not say where."}$'\n\n'"Edit or comment on the spec or its tickets to guide the next try."
+          fi
+          gh issue comment "$SPEC" --body "$what
 
-          ${failed:-"- GitHub does not say where."}
+          $WHY
 
-          To carry on, add \`factory:implement-spec\` again. Edit or comment on the spec or its tickets first to guide it."
+          Then add \`factory:implement-spec\` again. What is already integrated is not built again."

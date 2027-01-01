@@ -62,6 +62,9 @@ real secrets and spends its quota: keep the tickets tiny. Everything is public.
    git commit --allow-empty -m "Trial: next wave" && git push
    ```
 
+   When the spec stops, resume it as a person would: add the label yourself, then push.
+   Who added it last decides whether failed tickets are built again.
+
    The last run finds no open ticket and adds `factory:review`, which starts a real
    review. To skip it, do not start that run.
 
