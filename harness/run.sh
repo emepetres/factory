@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks the inputs, gets the skills and hands over to the adapter of the agent that
 # the credential belongs to. Inputs: PROMPT_FILE, MODEL, EFFORT, CREDENTIAL.
+# Besides action.yml, scripts/integrate.sh calls it, where a script has to start agents.
 set -euo pipefail
 
 # Bump by hand, and run the "Harness check" workflow afterwards.

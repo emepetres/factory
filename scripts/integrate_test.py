@@ -1,5 +1,7 @@
-"""Tests of integrate.sh and push.sh, on a local repo with a bare remote."""
+"""Tests of merge-ahead.sh, integrate.sh, publish-branch.sh and push.sh, on a local repo
+with a bare remote and a fake agent."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -10,6 +12,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
 BASH = shutil.which("bash")  # On Windows, a bare "bash" may be another one.
 BRANCH = "agent/spec-1"
+SOLVE = "echo both > same.txt; git add .; git commit -q --no-edit; "
 
 
 class Repo(unittest.TestCase):
@@ -47,18 +50,42 @@ class Repo(unittest.TestCase):
         self.git("push", "--quiet", "origin", branch, cwd=where)
         return self.git("rev-parse", "HEAD", cwd=where)
 
-    def script(self, name, *args, stdin="", **env):
+    def script(self, name, *args, stdin="", cwd=None, **env):
         # In bytes, because text gets CRLF on Windows.
         result = subprocess.run(
-            [BASH, (SCRIPTS / name).as_posix(), *args], cwd=self.runner,
+            [BASH, (SCRIPTS / name).as_posix(), *args], cwd=cwd or self.runner,
             input=stdin.encode(), capture_output=True, env={**os.environ, **env})
         result.output = (result.stdout + result.stderr).decode()
         return result
 
-    def integrate(self, *tickets, check="true"):
-        self.git("fetch", "--quiet", "origin", cwd=self.runner)
+    def integrate(self, *tickets, check="true", agent="exit 9", again=False, **env):
+        """Runs integrate.sh. The agent is a few lines of shell, which leave its prompt in
+        `prompts` and find in $WORK the directory where it writes."""
+        if not again:
+            shutil.rmtree(self.root / "out", ignore_errors=True)
+        self.git("fetch", "--quiet", "--prune", "origin", cwd=self.runner)
         lines = "".join(f"{number} {commit}\n" for number, commit in tickets)
-        return self.script("integrate.sh", BRANCH, "main", stdin=lines, CHECK=check)
+        (self.root / "prompt.md").write_text("Solve it.\n", newline="\n")
+        prompts = (self.root / "prompts").as_posix()
+        agent = (f'cat "$PROMPT_FILE" >> "{prompts}"; echo "credential $CREDENTIAL" >> "{prompts}"\n'
+                 f'WORK=$(dirname "$PROMPT_FILE")\n{agent}')
+        return self.script(
+            "integrate.sh", BRANCH, "main", (self.root / "out").as_posix(), stdin=lines, CHECK=check,
+            AGENT=agent, PROMPT=(self.root / "prompt.md").as_posix(), CREDENTIAL="secret", **env)
+
+    def agents(self):
+        """How many agents started."""
+        prompts = self.root / "prompts"
+        return prompts.read_text().count("Solve it.") if prompts.exists() else 0
+
+    def out(self, name):
+        path = self.root / "out" / name
+        return path.read_text(encoding="utf-8") if path.exists() else None
+
+    def conflict(self):
+        """Two tickets that write the same file."""
+        return ((2, self.commit(self.person, "one", "same.txt", "one\n", start="main")),
+                (3, self.commit(self.person, "two", "same.txt", "two\n", start="main")))
 
     def files(self, ref="HEAD", where=None):
         return set(self.git("ls-tree", "--name-only", ref, cwd=where or self.runner).split())
@@ -74,6 +101,7 @@ class Integrate(Repo):
         result = self.integrate((2, one), (3, two))
         self.assertEqual(result.returncode, 0, result.output)
         self.assertEqual(self.files(), {"start.txt", "one.txt", "two.txt"})
+        self.assertEqual(self.agents(), 0)
 
     def test_the_next_wave_keeps_what_is_on_the_branch_and_brings_in_the_default_one(self):
         self.commit(self.person, BRANCH, "person.txt", start="main")
@@ -92,32 +120,202 @@ class Integrate(Repo):
         self.assertEqual(self.integrate().returncode, 0)
         self.assertEqual(self.files(), {"start.txt", "one.txt", "news.txt"})
 
-    def test_a_conflict_fails_and_names_the_ticket(self):
-        one = self.commit(self.person, "one", "same.txt", "one\n", start="main")
-        two = self.commit(self.person, "two", "same.txt", "two\n", start="main")
-        result = self.integrate((2, one), (3, two))
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("::error::ticket #3 cannot be merged", result.output)
+    def test_an_agent_solves_a_conflict_and_says_how(self):
+        result = self.integrate(*self.conflict(), agent=SOLVE + 'echo "Both." > "$WORK/resolution.md"',
+                                check='[ -z "${CREDENTIAL:-}" ]')
+        self.assertEqual(result.returncode, 0, result.output)
+        self.assertEqual((self.runner / "same.txt").read_text(), "both\n")
+        self.assertEqual(self.agents(), 1)
+        self.assertEqual(self.out("solved/3.md"), "Both.\n")
+        prompt = (self.root / "prompts").read_text()
+        self.assertIn("ticket #3", prompt)
+        self.assertIn("credential secret", prompt)
 
-    def test_the_check_runs_after_each_merge(self):
+    def test_an_agent_repairs_what_git_merges_but_the_check_rejects(self):
         one = self.commit(self.person, "one", "one.txt", start="main")
         two = self.commit(self.person, "two", "two.txt", start="main")
-        three = self.commit(self.person, "three", "three.txt", start="main")
-        result = self.integrate((2, one), (3, two), (4, three), check="! [ -e two.txt ]")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("::error::The repo's check fails with ticket #3", result.output)
-        self.assertNotIn("three.txt", self.files())
+        result = self.integrate(
+            (2, one), (3, two), check="[ ! -e two.txt ] || [ -e fix.txt ]",
+            agent="touch fix.txt; git add fix.txt; git commit -qm Fix")
+        self.assertEqual(result.returncode, 0, result.output)
+        self.assertEqual(self.files(), {"start.txt", "one.txt", "two.txt", "fix.txt"})
+        self.assertEqual(self.agents(), 1)
 
-    def test_a_check_that_fails_without_any_ticket_blames_the_default_branch(self):
-        result = self.integrate(check="false")
+    def test_a_ticket_that_cannot_be_integrated_leaves_no_trace_and_the_others_go_on(self):
+        self.commit(self.person, "main", ".gitignore", "deps\n")
+        one, two = self.conflict()
+        four = self.commit(self.person, "four", "four.txt", start="main")
+        (self.runner / "deps").write_text("before")
+        result = self.integrate(
+            one, two, (4, four), check="[ ! -e deps ] || [ $(cat deps) = before ]",
+            agent='echo after > deps; touch junk; git config a.b c; sleep 300 & echo "Who wins?" > "$WORK/blocked.md"')
+        self.assertEqual(result.returncode, 0, result.output)
+        self.assertEqual(self.files(), {"start.txt", ".gitignore", "same.txt", "four.txt"})
+        self.assertEqual((self.runner / "same.txt").read_text(), "one\n")
+        self.assertEqual((self.runner / "deps").read_text(), "before")
+        self.assertFalse((self.runner / "junk").exists())
+        self.assertNotIn("a.b", self.git("config", "--list", cwd=self.runner))
+        self.assertNotIn("#3", self.git("log", "--format=%s", cwd=self.runner))
+        self.assertIn("Who wins?", self.out("failed/3.md"))
+        self.assertIsNone(self.out("failed/4.md"))
+
+    def breaks_a_rule(self, rule, agent):
+        result = self.integrate(*self.conflict(), agent=agent, check="[ ! -e bad ]")
+        self.assertEqual(result.returncode, 0, result.output)
+        self.assertIn(rule, self.out("failed/3.md"))
+        self.assertEqual((self.runner / "same.txt").read_text(), "one\n")
+
+    def test_the_agent_fails(self):
+        self.breaks_a_rule("failed or ran out of time", SOLVE + "exit 1")
+
+    def test_the_agent_does_not_finish_the_merge(self):
+        self.breaks_a_rule("did not finish the merge", "git merge --abort")
+
+    def test_the_agent_leaves_conflict_marks(self):
+        # In a diff so long that whoever finds the first mark may stop reading.
+        self.breaks_a_rule("conflict marks", "seq 300000 > z.txt; git add .; git commit -q --no-edit")
+
+    def test_the_agent_rewrites_commits(self):
+        self.breaks_a_rule("rewrote commits", "git merge --abort; git checkout -q --orphan x; "
+                           f"git add .; git commit -qm x; git branch -qM x {BRANCH}")
+
+    def test_the_agent_edits_workflows(self):
+        self.breaks_a_rule("workflow files", "mkdir -p .github/workflows; touch .github/workflows/x.yml; " + SOLVE)
+
+    def test_the_agent_leaves_another_branch(self):
+        self.breaks_a_rule("another branch", SOLVE + "git switch -qc other")
+
+    def test_the_agent_does_not_pass_the_check(self):
+        self.breaks_a_rule("check fails after", SOLVE + "touch bad; git add bad; git commit -qm Bad")
+
+    def test_what_the_agent_does_not_commit_does_not_count(self):
+        result = self.integrate(*self.conflict(), agent=SOLVE + "touch fix.txt",
+                                check="! grep both same.txt || [ -e fix.txt ]")
+        self.assertEqual(result.returncode, 0, result.output)
+        self.assertIn("check fails", self.out("failed/3.md"))
+
+    def test_no_agent_touches_conflicts_in_workflows(self):
+        (self.person / ".github/workflows").mkdir(parents=True)
+        one = self.commit(self.person, "one", ".github/workflows/x.yml", "one\n", start="main")
+        (self.person / ".github/workflows").mkdir(parents=True, exist_ok=True)
+        self.git("switch", "--quiet", "main", cwd=self.person)
+        (self.person / ".github/workflows").mkdir(parents=True, exist_ok=True)
+        two = self.commit(self.person, "two", ".github/workflows/x.yml", "two\n", start="main")
+        self.assertEqual(self.integrate((2, one), (3, two)).returncode, 0)
+        self.assertEqual(self.agents(), 0)
+        self.assertIn(".github/workflows/x.yml", self.out("failed/3.md"))
+
+    def test_without_time_no_agent_starts(self):
+        self.assertEqual(self.integrate(*self.conflict(), MINUTES="1").returncode, 0)
+        self.assertEqual(self.agents(), 0)
+        self.assertIn("no time left", self.out("failed/3.md"))
+
+    def test_if_the_default_branch_cannot_be_brought_in_nothing_is_integrated(self):
+        self.commit(self.person, BRANCH, "same.txt", "ours\n", start="main")
+        one = self.commit(self.person, "one", "one.txt", start=BRANCH)
+        self.commit(self.person, "main", "same.txt", "theirs\n")
+        result = self.integrate((2, one))
         self.assertEqual(result.returncode, 1)
-        self.assertIn("::error::The repo's check fails with main", result.output)
+        self.assertEqual(self.agents(), 1)
+        self.assertIn("Could not bring `main` into `agent/spec-1`", self.out("stopped.md"))
+        self.assertIsNone(self.out("tip"))
+
+    def test_a_check_that_fails_with_nothing_merged_starts_no_agent(self):
+        result = self.integrate(check="echo broken; false")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.agents(), 0)
+        self.assertIn("broken", self.out("stopped.md"))
 
     def test_a_check_that_reads_its_input_skips_no_ticket(self):
         one = self.commit(self.person, "one", "one.txt", start="main")
         two = self.commit(self.person, "two", "two.txt", start="main")
         self.assertEqual(self.integrate((2, one), (3, two), check="cat").returncode, 0)
         self.assertIn("two.txt", self.files())
+
+
+class MergeAhead(Repo):
+    def test_it_leaves_out_only_what_conflicts(self):
+        commits = [self.commit(self.person, "one", "same.txt", "one\n", start="main"),
+                   self.commit(self.person, "two", "same.txt", "two\n", start="main"),
+                   self.commit(self.person, "three", "three.txt", start="main")]
+        self.commit(self.person, BRANCH, "ours.txt", start="main")
+        self.commit(self.person, "main", "news.txt")
+        self.git("fetch", "--quiet", "origin", cwd=self.runner)
+        result = self.script("merge-ahead.sh", BRANCH, "main", stdin="".join(f"2 {c}\n" for c in commits))
+        self.assertEqual(result.returncode, 0, result.output)
+        self.assertEqual(self.files(), {"start.txt", "same.txt", "three.txt", "ours.txt", "news.txt"})
+        self.assertEqual((self.runner / "same.txt").read_text(), "one\n")
+
+
+class Publish(Repo):
+    """What the job with the token does with the result, in a clone of its own."""
+
+    def publish(self, *tickets):
+        publisher = self.clone(f"publisher{len(list(self.root.glob('publisher*')))}")
+        for number, commit in tickets:
+            result = self.root / "tickets" / str(number) / "result.json"
+            result.parent.mkdir(parents=True, exist_ok=True)
+            result.write_text(json.dumps({"commit": commit}))
+        result = self.script(
+            "publish-branch.sh", self.remote, BRANCH, (self.root / "out").as_posix(),
+            (self.root / "tickets").as_posix(), cwd=publisher, GH_TOKEN="secret",
+            stdin=json.dumps([number for number, _ in tickets]))
+        self.assertEqual(result.returncode, 0, result.output)
+        return dict(line.split("=", 1) for line in result.stdout.decode().split())
+
+    def remote_file(self, file):
+        self.git("fetch", "--quiet", "origin", cwd=self.person)
+        return self.git("show", f"origin/{BRANCH}:{file}", cwd=self.person)
+
+    def test_only_what_is_on_the_branch_counts_as_integrated(self):
+        tickets = self.conflict()
+        self.integrate(*tickets)
+        self.assertEqual(self.publish(*tickets), {"integrated": "[2]"})
+        self.assertEqual(self.remote_file("same.txt"), "one")
+
+    def test_a_first_wave_that_integrates_nothing_creates_no_branch(self):
+        one = self.commit(self.person, "one", "one.txt", start="main")
+        self.integrate((2, one), check="[ ! -e one.txt ]")
+        self.assertEqual(self.publish((2, one)), {"integrated": "[]"})
+        self.assertEqual(self.remote_tip(), "")
+
+    def test_without_tickets_and_with_nothing_new_it_changes_nothing(self):
+        tip = self.commit(self.person, BRANCH, "one.txt", start="main")
+        self.integrate()
+        self.assertEqual(self.publish(), {"integrated": "[]"})
+        self.assertEqual(self.remote_tip(), tip)
+
+    def test_what_someone_pushes_meanwhile_survives_and_no_solution_is_paid_twice(self):
+        tickets = self.conflict()
+        self.integrate(*tickets, agent=SOLVE + 'echo Both. > "$WORK/resolution.md"')
+        theirs = self.commit(self.person, BRANCH, "theirs.txt", start="main")
+        self.assertEqual(self.publish(*tickets), {"moved": "true"})
+        self.assertEqual(self.remote_tip(), theirs)
+        self.assertEqual(self.integrate(*tickets, again=True).returncode, 0)
+        self.assertEqual(self.agents(), 1)
+        self.assertEqual(self.out("solved/3.md"), "Both.\n")
+        self.assertEqual(self.publish(*tickets), {"integrated": "[2,3]"})
+        self.assertEqual(self.remote_file("same.txt"), "both")
+        self.assertEqual(self.remote_file("theirs.txt"), "text")
+
+    def test_if_their_commits_do_not_fit_the_result_it_starts_again_on_top_of_them(self):
+        one = self.commit(self.person, "one", "same.txt", "one\n", start="main")
+        two = self.commit(self.person, "two", "two.txt", start="main")
+        self.integrate((2, one), (3, two))
+        self.commit(self.person, BRANCH, "same.txt", "theirs\n", start="main")
+        self.assertEqual(self.integrate((2, one), (3, two), again=True).returncode, 0)
+        self.assertEqual(self.publish((2, one), (3, two)), {"integrated": "[3]"})
+        self.assertEqual(self.remote_file("same.txt"), "theirs")
+        self.assertIsNotNone(self.out("failed/2.md"))
+
+    def test_commits_that_someone_drops_meanwhile_do_not_come_back(self):
+        self.commit(self.person, BRANCH, "dropped.txt", start="main")
+        one = self.commit(self.person, "one", "one.txt", start="main")
+        self.integrate((2, one))
+        self.git("push", "--quiet", "--force", "origin", f"main:{BRANCH}", cwd=self.person)
+        self.assertEqual(self.publish((2, one)), {"moved": "true"})
+        self.assertEqual(self.integrate((2, one), again=True).returncode, 0)
+        self.assertEqual(self.files(), {"start.txt", "one.txt"})
 
 
 class Push(Repo):
@@ -143,8 +341,12 @@ class Push(Repo):
     def test_it_refuses_when_someone_pushed_meanwhile(self):
         theirs = self.commit(self.person, BRANCH, "theirs.txt", start="main")
         for expected in ("", self.start):
-            self.assertNotEqual(self.push(expected).returncode, 0)
+            self.assertEqual(self.push(expected).returncode, 3)
             self.assertEqual(self.remote_tip(), theirs)
+
+    def test_repeating_a_push_that_arrived_is_not_a_failure(self):
+        for _ in range(2):
+            self.assertEqual(self.push("").returncode, 0)
 
     def test_it_refuses_to_drop_the_commits_that_it_expects(self):
         theirs = self.commit(self.person, BRANCH, "theirs.txt", start="main")

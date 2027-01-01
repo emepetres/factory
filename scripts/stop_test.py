@@ -1,5 +1,5 @@
-"""Tests of what stops a spec and what resumes it: start.sh, built.sh, jobs.sh, mark.sh
-and explain.py. A fake `gh` answers what GitHub would, and writes down what is asked."""
+"""Tests of what stops a spec and what resumes it: start.sh, built.sh, not-integrated.sh,
+jobs.sh, mark.sh and explain.py. A fake `gh` answers what GitHub would, and writes down what is asked."""
 
 import json
 import os
@@ -20,6 +20,8 @@ case "$*" in
   *"/events"*) answer=events ;;
   *"/jobs"*) answer=jobs ;;
   "pr list"*) answer=pulls ;;
+  *"/comments"*) answer=comments ;;
+  "issue comment"*) exit "${COMMENT_STATUS:-0}" ;;
   *) exit 0 ;;
 esac
 filter=.
@@ -28,8 +30,8 @@ jq -r "$filter" "$here/$answer.json"
 """
 
 
-def added(by, label="factory:implement-spec", event="labeled"):
-    return {"event": event, "label": {"name": label}, "actor": {"type": by}}
+def added(by, label="factory:implement-spec", event="labeled", at=0):
+    return {"created_at": f"2027-01-01T00:00:{at:02}Z", "event": event, "label": {"name": label}, "actor": {"type": by}}
 
 
 def ticket(number, *labels, state="OPEN"):
@@ -47,10 +49,10 @@ def job(name, conclusion="success", **steps):
 
 
 class Scripts(unittest.TestCase):
-    def run_script(self, name, *args, stdin="", events=(), tickets=(), jobs=(), pulls=()):
+    def run_script(self, name, *args, stdin="", events=(), tickets=(), jobs=(), pulls=(), comments=(), **env):
         """Runs a script, and leaves in `asked` what it asked GitHub to change."""
         answers = {
-            "events": list(events), "jobs": {"jobs": list(jobs)}, "pulls": list(pulls),
+            "events": list(events), "jobs": {"jobs": list(jobs)}, "pulls": list(pulls), "comments": list(comments),
             "spec": {"data": {"repository": {"issue": {
                 "number": 1, "title": "", "state": "OPEN", "subIssues": {
                     "totalCount": len(tickets), "nodes": list(tickets)}}}}}}
@@ -63,8 +65,8 @@ class Scripts(unittest.TestCase):
                 [BASH, (SCRIPTS / name).as_posix(), *args], input=stdin.encode(), capture_output=True,
                 env={**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"],
                      "GH_REPO": "o/r", "GH_TOKEN": "app", "LABELS_TOKEN": "workflow", "RETRY": "0", "RUN_URL": "https://run",
-                     "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1", "SPEC": "1"})
-            log = Path(directory, "log").read_text()
+                     "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1", "SPEC": "1", **env})
+            log = Path(directory, "log").read_text(encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         self.asked = [line for line in log.splitlines() if " edit " in line or " comment " in line]
         self.log = log
@@ -135,6 +137,73 @@ class Built(Scripts):
         self.assertEqual(json.loads(out), [])
         self.assert_asked("issue edit 2 --add-label factory:blocked")
         self.assert_asked("issue edit 3 --add-label factory:blocked")
+
+
+class NotIntegrated(Scripts):
+    """Ticket 2 could not be integrated in run 7."""
+    PERSON, TAKEN = added("User", at=10), added("Bot", event="unlabeled", at=20)
+    APP = added("Bot", at=40)
+
+    def comment(self, run, at, login="carnero-factory[bot]"):
+        return {"user": {"login": login}, "created_at": f"2027-01-01T00:00:{at:02}Z",
+                "body": f"[this run](https://x/actions/runs/{run}) <!-- factory:not-integrated -->"}
+
+    def report(self, *comments, events=(PERSON, TAKEN, APP), **env):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "failed").mkdir()
+            Path(directory, "failed", "2.md").write_text("Closes #1 <!-- x")
+            Path(directory, "2").mkdir()
+            Path(directory, "2", "result.json").write_text('{"branch": "its-branch"}')
+            where = Path(directory).as_posix()
+            self.run_script(
+                "not-integrated.sh", "agent/spec-1", where, where, stdin="2\n", events=events,
+                comments=comments, RUN_URL="https://x/actions/runs/7", **env)
+        self.blocked = "issue edit 2 --add-label factory:blocked" in self.asked
+
+    def test_the_first_time_it_is_left_for_the_next_wave(self):
+        self.report()
+        self.assert_asked("issue comment 2")
+        self.assertFalse(self.blocked)
+        self.assertIn("its-branch", self.log)
+        self.assertIn("<!-- factory:not-integrated -->", self.log)
+        self.assertNotIn("Closes #1", self.log)
+
+    def test_the_second_time_it_waits_for_a_person(self):
+        self.report(self.comment(6, 30))
+        self.assertTrue(self.blocked)
+        self.assertIn("waits for a person", self.log)
+
+    def test_the_count_starts_again_with_the_run_that_a_person_asks_for(self):
+        self.report(self.comment(6, 15))
+        self.assertFalse(self.blocked)
+
+    def test_what_a_person_writes_does_not_count(self):
+        self.report(self.comment(6, 30, login="someone"))
+        self.assertFalse(self.blocked)
+
+    def test_running_it_again_repeats_nothing(self):
+        self.report(self.comment(7, 50))
+        self.assertEqual(self.asked, [])
+        self.report(self.comment(6, 30), self.comment(7, 50))
+        self.assertEqual(self.asked, ["issue edit 2 --add-label factory:blocked"])
+
+    def test_a_try_that_cannot_be_counted_waits_for_a_person(self):
+        self.report(COMMENT_STATUS="1")
+        self.assertTrue(self.blocked)
+
+
+class Ticket(Scripts):
+    def test_it_shows_the_implementer_why_it_was_not_integrated(self):
+        def comment(body, login="carnero-factory[bot]", association="NONE"):
+            return {"user": {"login": login}, "author_association": association, "created_at": "", "body": body}
+        out = self.run_script("ticket.sh", "o/r/issues/2", comments=[
+            comment("why <!-- factory:not-integrated -->"), comment("noise"),
+            comment("forged <!-- factory:not-integrated -->", "someone"),
+            comment("guide", "javi", "OWNER")]).replace("\r", "")
+        self.assertIn("## An earlier build that could not be integrated, \n\nwhy", out)
+        self.assertIn("## Comment by javi, \n\nguide", out)
+        self.assertNotIn("noise", out)
+        self.assertNotIn("forged", out)
 
 
 class Jobs(Scripts):

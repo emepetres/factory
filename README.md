@@ -29,8 +29,8 @@ pull requests, on GitHub Actions. Under construction.
 - `scripts/ticket.sh`: prints an issue with the comments that tasks may read.
 - `scripts/pull-request.sh`: the same for a pull request and the issues it closes.
 - `scripts/plan.py`: decides the next wave of a spec. `spec.sh`, `integrate.sh`,
-  `push.sh`, `close-tickets.sh`, `spec-pull-request.sh` and `describe.py`, next to it,
-  are the other steps of the implement-spec task.
+  `publish-branch.sh`, `close-tickets.sh`, `not-integrated.sh`, `spec-pull-request.sh`
+  and `describe.py`, next to it, are the other steps of the implement-spec task.
 - `scripts/upload-images.sh`: uploads the screenshots that a text shows.
 - `docs/`: what each task does, how to add a repo and how to maintain the factory.
 - `repos.txt`: lists the repos that use the factory and the credential of each, for

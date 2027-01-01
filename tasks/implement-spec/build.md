@@ -4,7 +4,9 @@ built, ticket by ticket, and you build one of them.
 Read:
 
 - /tmp/ticket.md: your ticket, with comments from people with write access and the
-  findings of the explore task, if it ran.
+  findings of the explore task, if it ran. If an earlier build of it could not be
+  integrated, it says why: build it so that it fits the code as it is now. That code
+  already has the tickets that it clashed with, if they were integrated.
 - /tmp/spec.md: the spec it belongs to, for context only. It says what your ticket is
   for, and what is not yours to build.
 - /tmp/notes.md: notes on the code that the spec touches, written for every implementer
