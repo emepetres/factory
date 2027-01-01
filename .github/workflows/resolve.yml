@@ -1,0 +1,301 @@
+# The resolve task: merges the base branch into every open pull request that has
+# conflicts with it. An agent solves the conflicts. factory.yml calls it. Its prompt
+# is tasks/resolve.md.
+#
+# It merges and never rebases: docs/adr/0002-resolve-merges-the-base.md.
+name: Resolve
+
+on:
+  workflow_call:
+    inputs:
+      check:
+        description: The repo's check command. No merge is pushed unless it passes.
+        type: string
+        required: true
+    secrets:
+      HARNESS_CREDENTIAL:
+        required: true
+      FACTORY_APP_KEY:
+        required: true
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: write
+
+env:
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  find:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      pull-requests: ${{ steps.find.outputs.pull-requests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Git itself says which ones have conflicts: GitHub works it out in the
+      # background, and often answers that it does not know yet. Not from forks, whose
+      # code nobody here wrote, nor from other bots, which update their own.
+      - id: find
+        name: Bring the repo's labels up to date and find the pull requests with conflicts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/emepetres/factory/contents/scripts/labels.sh \
+            -H 'Accept: application/vnd.github.raw' > /tmp/labels.sh
+          bash /tmp/labels.sh "$GH_REPO"
+
+          gh pr list --limit 1000 \
+            --json number,author,isCrossRepository,labels,headRefName,baseRefName --jq '.[]
+              | select(.isCrossRepository | not)
+              | select((.author.is_bot | not) or .author.login == "app/carnero-factory")
+              | select(any(.labels[].name; IN("factory:blocked", "factory:in-progress")) | not)
+              | {number, head: .headRefName, base: .baseRefName}' > /tmp/candidates.jsonl
+
+          while read -r candidate; do
+            head=$(jq -r .head <<<"$candidate")
+            base=$(jq -r .base <<<"$candidate")
+            status=0
+            git merge-tree --write-tree "origin/$head" "origin/$base" > /dev/null || status=$?
+            case $status in
+              0) ;;
+              1) echo "$candidate" ;;
+              *) echo "::warning::Could not compare $head with $base." >&2 ;;
+            esac
+          done < /tmp/candidates.jsonl > /tmp/conflicts.jsonl
+          cat /tmp/conflicts.jsonl
+          echo "pull-requests=$(jq -sc . /tmp/conflicts.jsonl)" >> "$GITHUB_OUTPUT"
+
+  resolve:
+    name: "resolve #${{ matrix.pull-request.number }}"
+    needs: find
+    if: needs.find.outputs.pull-requests != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        pull-request: ${{ fromJSON(needs.find.outputs.pull-requests) }}
+    # Shared with the review task: both push to the branch.
+    concurrency:
+      group: pull-request-${{ matrix.pull-request.number }}
+    env:
+      PR: ${{ matrix.pull-request.number }}
+      BRANCH: ${{ matrix.pull-request.head }}
+      BASE_BRANCH: ${{ matrix.pull-request.base }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    # Every step has an id: the report names the one that failed.
+    steps:
+      # The default branch, with the history of all: the pull request's may be gone.
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # This may have waited for other runs, so it looks again. Without `go`, there is
+      # nothing left to do and every other step is skipped.
+      - id: start
+        name: Check that it still has conflicts and mark the start
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr view "$PR" --json state,baseRefName,labels > /tmp/now.json
+          jq -e --arg base "$BASE_BRANCH" '.state == "OPEN" and .baseRefName == $base
+            and (any(.labels[].name; . == "factory:blocked") | not)' /tmp/now.json ||
+            { echo "::notice::#$PR changed meanwhile: nothing to do."; exit 0; }
+          status=0
+          git merge-tree --write-tree --name-only --no-messages \
+            "origin/$BRANCH" "origin/$BASE_BRANCH" > /tmp/merge.txt || status=$?
+          case $status in
+            0) echo "::notice::#$PR has no conflicts any more."; exit 0 ;;
+            1) ;;
+            *) exit "$status" ;;
+          esac
+
+          git switch --quiet "$BRANCH"
+          {
+            echo "go=true"
+            echo "head=$(git rev-parse HEAD)"
+            echo "base=$(git rev-parse "origin/$BASE_BRANCH")"
+            echo "merged=$(head -n 1 /tmp/merge.txt)"
+          } >> "$GITHUB_OUTPUT"
+          gh pr edit "$PR" --add-label factory:in-progress
+
+          # The factory writes no workflows, so no agent is needed to say no.
+          if tail -n +2 /tmp/merge.txt | grep '^\.github/workflows/' > /tmp/workflows.txt; then
+            {
+              echo "There are conflicts in workflow files, which the factory never edits:"
+              echo
+              sed 's/.*/- `&`/' /tmp/workflows.txt
+            } > /tmp/blocked.md
+            echo "blocked=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: sources
+        name: Write the spec, the comments and the prompt
+        if: steps.start.outputs.go == 'true' && steps.start.outputs.blocked != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for script in ticket.sh pull-request.sh; do
+            gh api "repos/emepetres/factory/contents/scripts/$script" \
+              -H 'Accept: application/vnd.github.raw' > "/tmp/$script"
+          done
+          bash /tmp/pull-request.sh "$GH_REPO" "$PR"
+          jq -r '"# \(.title)\n\n\(.body)"' /tmp/pr.json > /tmp/description.md
+          cat /tmp/description.md /tmp/issue.md /tmp/comments.md
+          gh api repos/emepetres/factory/contents/tasks/resolve.md \
+            -H 'Accept: application/vnd.github.raw' > /tmp/prompt.md
+
+      # Before the merge, while no file has conflict marks.
+      - id: setup
+        if: >-
+          steps.start.outputs.go == 'true' && steps.start.outputs.blocked != 'true' &&
+          hashFiles('.github/actions/setup/action.yml') != ''
+        uses: ./.github/actions/setup
+
+      - id: merge
+        name: Start the merge
+        if: steps.start.outputs.go == 'true' && steps.start.outputs.blocked != 'true'
+        env:
+          HEAD_COMMIT: ${{ steps.start.outputs.head }}
+          BASE_COMMIT: ${{ steps.start.outputs.base }}
+        run: |
+          git config user.name "carnero-factory[bot]"
+          git config user.email "375307605+carnero-factory[bot]@users.noreply.github.com"
+          git update-ref refs/factory/head "$HEAD_COMMIT"
+          git update-ref refs/factory/base "$BASE_COMMIT"
+          # It stops at the conflicts, which are the agent's to solve.
+          git merge --no-ff -m "Merge $BASE_BRANCH into $BRANCH" refs/factory/base || true
+          git rev-parse --verify MERGE_HEAD
+
+      - id: agent
+        if: steps.start.outputs.go == 'true' && steps.start.outputs.blocked != 'true'
+        uses: emepetres/factory/harness@main
+        timeout-minutes: 30
+        with:
+          prompt-file: /tmp/prompt.md
+          model: large
+          effort: medium
+          credential: ${{ secrets.HARNESS_CREDENTIAL }}
+
+      # `merged` is the tree that Git makes on its own. The workflows have no conflicts
+      # by now, so any difference there is the agent's.
+      - id: result
+        name: The agent finished the merge, or said why a person has to
+        if: steps.start.outputs.go == 'true' && steps.start.outputs.blocked != 'true'
+        env:
+          MERGED: ${{ steps.start.outputs.merged }}
+        run: |
+          if [ -s /tmp/blocked.md ]; then
+            echo "blocked=true" >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          fail() { echo "::error::$1"; exit 1; }
+          [ -s /tmp/resolution.md ] || fail "The agent wrote neither a resolution nor a reason to stop."
+          [ -z "$(git status --porcelain)" ] ||
+            { git status --short; fail "The agent left uncommitted changes."; }
+          git merge-base --is-ancestor refs/factory/head HEAD ||
+            fail "The agent rewrote commits that were already there."
+          git merge-base --is-ancestor refs/factory/base HEAD || fail "The agent did not finish the merge."
+          ! git diff refs/factory/head HEAD | grep -qE '^\+(<{7}|>{7}) ' || fail "There are conflict marks left."
+          git diff --quiet "$MERGED" HEAD -- .github/workflows || fail "The agent edited workflow files."
+
+      - id: check
+        name: The repo's check passes
+        if: steps.result.outcome == 'success' && steps.result.outputs.blocked != 'true'
+        env:
+          CHECK: ${{ inputs.check }}
+        run: bash -c "$CHECK"
+
+      # Created after the agent: it lasts one hour, and the agent must not see it.
+      - id: token
+        if: always() && steps.start.outputs.go == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+
+      # The lease only accepts the push if the branch is still the one merged. It
+      # overwrites nothing: `result` proved that the merge is on top of it.
+      - id: push
+        name: Push the merge
+        if: steps.check.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          HEAD_COMMIT: ${{ steps.start.outputs.head }}
+        # No hooks: they are code the agent may have written, and the token is here.
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          remote="https://github.com/$GH_REPO.git"
+          with_auth() {
+            git -c core.hooksPath=/dev/null \
+              -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" "$@"
+          }
+
+          if with_auth push --force-with-lease="refs/heads/$BRANCH:$HEAD_COMMIT" \
+            "$remote" "HEAD:refs/heads/$BRANCH"; then
+            exit
+          fi
+          now=$(with_auth ls-remote "$remote" "refs/heads/$BRANCH" | cut -f1)
+          if [ "$now" = "$HEAD_COMMIT" ]; then
+            echo "::error::GitHub refused the push, and not because the branch changed."
+            exit 1
+          fi
+          echo "::notice::$BRANCH changed during the run. The next one starts again from there."
+          echo "moved=true" >> "$GITHUB_OUTPUT"
+
+      # Labels move with the workflow's own token, because GitHub starts no run for
+      # what it does.
+      - id: report
+        name: Report on the pull request
+        if: always() && steps.start.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
+          LABELS_TOKEN: ${{ github.token }}
+          STATUS: ${{ job.status }}
+          BLOCKED: ${{ steps.start.outputs.blocked || steps.result.outputs.blocked }}
+          MOVED: ${{ steps.push.outputs.moved }}
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          comment() { gh pr comment "$PR" --body-file /tmp/comment.md; }
+
+          if [ "$STATUS" = success ] && [ "$BLOCKED" != true ]; then
+            GH_TOKEN=$LABELS_TOKEN gh pr edit "$PR" --remove-label factory:in-progress
+            [ "$MOVED" != true ] || exit 0
+            {
+              cat /tmp/resolution.md
+              printf "\n\n---\n\nMerged \`%s\` by [this run](%s). Nobody has reviewed the merge: add \`factory:review\` if you want that.\n" \
+                "$BASE_BRANCH" "$RUN_URL"
+            } > /tmp/comment.md
+            comment
+            exit
+          fi
+
+          GH_TOKEN=$LABELS_TOKEN gh pr edit "$PR" --remove-label factory:in-progress --add-label factory:blocked
+          if [ "$STATUS" = success ]; then
+            {
+              printf "**This pull request has conflicts with \`%s\` that a person has to look at.**\n\n" "$BASE_BRANCH"
+              cat /tmp/blocked.md
+              printf '\n\n---\n\nWritten by [this run](%s), which pushed nothing.' "$RUN_URL"
+            } > /tmp/comment.md
+          else
+            failed=$(jq -r 'map_values(select(.outcome == "failure")) | keys_unsorted[0] // empty' <<<"$STEPS")
+            if [ -n "$failed" ]; then what="failed at step \`$failed\`"; else what="was cancelled"; fi
+            printf "[The run](%s) that was solving the conflicts with \`%s\` %s. It pushed nothing." \
+              "$RUN_URL" "$BASE_BRANCH" "$what" > /tmp/comment.md
+          fi
+          printf " Solve the conflicts yourself, or comment here to guide the factory. Then remove \`factory:blocked\`: until then, it leaves this pull request alone.\n" \
+            >> /tmp/comment.md
+          comment

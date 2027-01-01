@@ -1,6 +1,7 @@
-# What every repo's caller calls. It receives each label event and decides which
-# task starts, if any: this is the only place that maps labels to tasks. A new
-# task is a job here, its reusable workflow, and its labels in scripts/labels.sh.
+# What every repo's caller calls. It receives each event and decides which task
+# starts, if any: this is the only place that maps labels, the clock and the button to
+# tasks. A new task is a job here, its reusable workflow, and its labels in
+# scripts/labels.sh.
 name: Factory
 
 on:
@@ -59,3 +60,16 @@ jobs:
       HARNESS_CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
       FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
       FACTORY_IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
+
+  # The caller's clock, or its "Run workflow" button. Not a label: GitHub starts no
+  # `pull_request` run while there are conflicts. One sweep at a time.
+  resolve:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: resolve
+    uses: ./.github/workflows/resolve.yml
+    with:
+      check: ${{ inputs.check }}
+    secrets:
+      HARNESS_CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
+      FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}

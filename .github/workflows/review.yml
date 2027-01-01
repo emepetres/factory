@@ -33,8 +33,9 @@ jobs:
   review:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # Shared with the resolve task: both push to the branch.
     concurrency:
-      group: review-pull-request-${{ github.event.pull_request.number }}
+      group: pull-request-${{ github.event.pull_request.number }}
     env:
       GH_REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
@@ -64,39 +65,17 @@ jobs:
           persist-credentials: false
 
       # Only what people with write association wrote, plus the explore task's
-      # findings on the issue. The factory's own comments on the pull request are
-      # kept where one of them answered, or the answer would make no sense.
+      # findings on the issue.
       - id: sources
         name: Write the spec, the comments and the prompt
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh pr view "$PR" --json title,body,comments,reviews,closingIssuesReferences > /tmp/pr.json
-
-          gh api repos/emepetres/factory/contents/scripts/ticket.sh \
-            -H 'Accept: application/vnd.github.raw' > /tmp/ticket.sh
-          for url in $(jq -r '.closingIssuesReferences[].url' /tmp/pr.json); do
-            bash /tmp/ticket.sh "${url#"$GITHUB_SERVER_URL/"}"
-          done > /tmp/issue.md
-          [ -s /tmp/issue.md ] ||
-            jq -r '"This pull request closes no issue. This is its own description.\n\n# \(.title)\n\n\(.body)"' \
-              /tmp/pr.json > /tmp/issue.md
-
-          jq -r '
-            (.comments + .reviews)
-            | map(select((.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")) and .body != ""))
-            | sort_by(.createdAt // .submittedAt)[]
-            | "## Comment by \(.author.login), \(.createdAt // .submittedAt)\n\n\(.body)\n"
-            ' /tmp/pr.json > /tmp/comments.md
-          gh api --paginate --slurp "repos/$GH_REPO/pulls/$PR/comments" | jq -r '
-            def person: .author_association | IN("OWNER", "MEMBER", "COLLABORATOR");
-            add // [] | group_by(.in_reply_to_id // .id)[] | select(any(.[]; person))
-            | "## Thread on \(.[0].path), line \(.[0].line // .[0].original_line // "unknown")\n",
-              (.[] | select(person or .user.login == "carnero-factory[bot]")
-                | "\(.user.login), \(.created_at):\n\n\(.body)\n")
-            ' >> /tmp/comments.md
-
+          for script in ticket.sh pull-request.sh; do
+            gh api "repos/emepetres/factory/contents/scripts/$script" \
+              -H 'Accept: application/vnd.github.raw' > "/tmp/$script"
+          done
+          bash /tmp/pull-request.sh "$GH_REPO" "$PR"
           cat /tmp/issue.md /tmp/comments.md
           gh api repos/emepetres/factory/contents/tasks/review.md \
             -H 'Accept: application/vnd.github.raw' > /tmp/prompt.md

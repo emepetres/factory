@@ -11,7 +11,8 @@ only the decisions.
 to the ones it opens, and a person can add it to any other.
 
 It does not run on pull requests from forks, which get no secrets, nor while the pull
-request has conflicts: solve them, then add the label again.
+request has conflicts: solve them, or wait for [Resolve](resolve.md), then add the label
+again.
 
 ## What it reads
 
@@ -38,7 +39,7 @@ they add `factory:review` again.
 
 ## Runs at the same time
 
-One run at a time for each pull request. If someone pushes to the branch during the
+One run at a time for each pull request, counting those of [Resolve](resolve.md). If someone pushes to the branch during the
 run, nothing of theirs is overwritten: the fixes go in a pull request of their own, the
 verdict says that the newest commits have not been reviewed, and the pull request gets
 `factory:blocked`. Merge the fixes if you want them, then add `factory:review` again.

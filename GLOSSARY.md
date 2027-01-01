@@ -17,6 +17,10 @@ _Avoid_: pipeline, flow
 What a review run leaves written on the pull request: the result, what it fixed, and the decisions left for a person.
 _Avoid_: report, approval (a verdict never approves)
 
+**Resolve**:
+The task that merges the base branch into a pull request that has conflicts with it, and solves them.
+_Avoid_: rebase, auto-rebase (it rewrites no commits), update (it leaves alone those that are only behind)
+
 **Harness**:
 The coding agent program a run drives: Claude Code or Copilot CLI.
 _Avoid_: engine, agent CLI

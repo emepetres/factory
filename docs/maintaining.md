@@ -21,6 +21,16 @@ each one with its next run, and one that starts a task cannot be used until then
 for repo in $(cut -d' ' -f1 repos.txt); do bash scripts/labels.sh "$repo"; done
 ```
 
+## When the nightly run stops
+
+In a public repo, GitHub turns the caller's clock off after 60 days without activity,
+and with it every task of the factory there, because it disables the whole workflow. Turn
+it on again:
+
+```bash
+gh workflow enable factory.yml -R <repo>
+```
+
 ## Secrets
 
 The three live in KeePassXC, in the entry `Proyectos/factory`, and each repo has a
