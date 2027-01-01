@@ -38,9 +38,8 @@ which builds the issue again on a branch and a pull request of its own.
 ## When it fails
 
 The issue gets `factory:blocked` and a comment that names the step that failed. Any
-commits are in the `commits` artifact of the run, unless it failed while publishing
-them. To retry, add `factory:implement` again. It starts from scratch: edit the issue
-or comment on it first to guide it.
+commits are in the `commits` artifact of the run. To retry, add `factory:implement`
+again. It starts from scratch: edit the issue or comment on it first to guide it.
 
 ## Where it is defined
 
@@ -61,6 +60,6 @@ Every step of the workflow, by its id. It is a single job.
   run for what the workflow's own token does. That one moves the labels of the issue,
   so that they start nothing.
 - **Time**: 60 minutes for the job, 45 of them for the agent at most.
-- **Commits of a failed run**: they are kept when the failure comes between the agent
-  and `evidence`. If `push` itself fails, they are lost. If `pull-request` fails, they
-  are already on the branch.
+- **Commits of a failed run**: `patches` and `upload-patches` keep them whichever step
+  fails after `branch`. If `pull-request` is the one that fails, they are also on the
+  branch, which is already pushed.

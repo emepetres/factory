@@ -120,20 +120,6 @@ jobs:
           path: /tmp/evidence/
           if-no-files-found: ignore
 
-      - id: patches
-        name: Keep the commits of a failed run
-        if: ${{ !success() && steps.branch.outcome == 'success' }}
-        env:
-          BASE: ${{ steps.branch.outputs.base }}
-        run: git format-patch --output-directory /tmp/commits "$BASE..HEAD"
-      - id: upload-patches
-        if: ${{ !success() && steps.patches.outcome == 'success' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: commits
-          path: /tmp/commits/
-          if-no-files-found: ignore
-
       # Created after the agent: it lasts one hour, and the agent must not see it.
       - id: token
         if: always()
@@ -189,6 +175,20 @@ jobs:
             --title "$TITLE" --body-file /tmp/pr-body.md --label factory:review \
             ${ASSIGNEE:+--assignee "$ASSIGNEE"})
           echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - id: patches
+        name: Keep the commits of a failed run
+        if: ${{ !success() && steps.branch.outcome == 'success' }}
+        env:
+          BASE: ${{ steps.branch.outputs.base }}
+        run: git format-patch --output-directory /tmp/commits "$BASE..HEAD"
+      - id: upload-patches
+        if: ${{ !success() && steps.patches.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: commits
+          path: /tmp/commits/
+          if-no-files-found: ignore
 
       - id: report
         name: Report on the issue
