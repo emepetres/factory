@@ -199,11 +199,13 @@ jobs:
           GH_TOKEN: ${{ steps.token.outputs.token }}
         run: |
           bash /tmp/factory/scripts/push.sh "https://github.com/$GH_REPO.git" "$TICKET_BRANCH" ""
-          mkdir /tmp/result
+          mkdir -p "/tmp/result/$TICKET"
           jq -n --argjson ticket "$TICKET" --arg branch "$TICKET_BRANCH" --arg commit "$(git rev-parse HEAD)" \
-            '{$ticket, $branch, $commit}' | tee /tmp/result/result.json
+            '{$ticket, $branch, $commit}' | tee "/tmp/result/$TICKET/result.json"
 
-      # What `integrate` knows of the ticket. Without it, the ticket is not built.
+      # What `integrate` knows of the ticket. Without it, the ticket is not built. Its
+      # files are in a directory with its number, because the action that downloads
+      # them makes one for each artifact only when there are several.
       - name: Hand over the result
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -241,6 +243,7 @@ jobs:
         with:
           pattern: ticket-*
           path: /tmp/tickets
+          merge-multiple: true
 
       - if: hashFiles('.github/actions/setup/action.yml') != ''
         uses: ./.github/actions/setup
@@ -256,7 +259,7 @@ jobs:
           # Where the branch is now. Empty if this wave creates it.
           echo "found=$(git rev-parse --verify --quiet "origin/$BRANCH" || true)" >> "$GITHUB_OUTPUT"
           for ticket in $(jq '.[]' <<<"$WAVE"); do
-            jq -r '"\(.ticket) \(.commit)"' "/tmp/tickets/ticket-$ticket/result.json"
+            jq -r '"\(.ticket) \(.commit)"' "/tmp/tickets/$ticket/result.json"
           done > /tmp/commits.txt
           bash /tmp/factory/scripts/integrate.sh "$BRANCH" "$DEFAULT_BRANCH" < /tmp/commits.txt
           git log --oneline --graph "origin/$DEFAULT_BRANCH..HEAD"
@@ -284,7 +287,7 @@ jobs:
           GH_TOKEN: ${{ steps.token.outputs.token }}
         run: |
           for ticket in $(jq '.[]' <<<"$WAVE"); do
-            jq -r '"\(.ticket) \(.branch)"' "/tmp/tickets/ticket-$ticket/result.json"
+            jq -r '"\(.ticket) \(.branch)"' "/tmp/tickets/$ticket/result.json"
           done > /tmp/branches.txt
           bash /tmp/factory/scripts/close-tickets.sh "$BRANCH" < /tmp/branches.txt
 

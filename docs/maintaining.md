@@ -12,6 +12,72 @@ usage of both.
 gh workflow run harness-check.yml --ref <branch>
 ```
 
+## Trying implement-spec before merging it
+
+Repos call the factory at `@main`, so a branch of the factory is tried from a branch of
+a repo in `repos.txt`, with a workflow that calls the task directly. It uses the repo's
+real secrets and spends its quota: keep the tickets tiny. Everything is public.
+
+1. Run the tests and `actionlint`, then push your factory branch. The trial takes every
+   file of the task from that branch, except the review, which runs from `main`.
+2. In the repo, create a throwaway spec and its tickets, and link them. `$ID` is the
+   `id` of an issue, not its number:
+
+   ```bash
+   gh api repos/$REPO/issues -f title="Trial: ..." -f body="..." --jq '"\(.number) \(.id)"'
+   gh api repos/$REPO/issues/$SPEC/sub_issues -F sub_issue_id=$ID
+   gh api repos/$REPO/issues/$TICKET/dependencies/blocked_by -F issue_id=$ID
+   ```
+
+3. Add `factory:implement-spec` to the spec yourself, so that the pull request has
+   somebody to be assigned to. If the repo does not have the label, create it. While
+   `main` does not know it, it only leaves a skipped run.
+4. In a fresh clone, push a branch `trial/spec-<number>` from the default branch, with
+   this as `.github/workflows/factory-trial.yml`. Copy `permissions`, `check` and
+   `secrets` from the repo's caller:
+
+   ```yaml
+   name: factory-trial
+   on:
+     push:
+       branches: [trial/spec-<number>]
+   permissions: # those of the caller
+   jobs:
+     trial:
+       concurrency:
+         group: implement-spec-<number>
+       uses: emepetres/factory/.github/workflows/implement-spec.yml@<factory branch>
+       with:
+         spec: <number>
+         check: <the caller's>
+       secrets: # those of the caller
+   ```
+
+5. That push starts the first wave. Each run ends by adding the label, which starts
+   nothing here: start the next one with an empty commit. It waits if the last one has
+   not ended.
+
+   ```bash
+   git commit --allow-empty -m "Trial: next wave" && git push
+   ```
+
+   The last run finds no open ticket and adds `factory:review`, which starts a real
+   review. To skip it, do not start that run.
+
+**Never merge the trial's pull request**: in life-ledger, `main` is deployed.
+
+When you finish, cancel what is still running, then close the pull request and delete
+the issues (`gh issue delete`, or close them if you cannot), the branches `trial/spec-*` and
+`agent/spec-*` of this trial, and the label `factory:implement-spec` if `main` does not
+define it yet. Check that nothing is left:
+
+```bash
+gh api --paginate repos/$REPO/branches --jq '.[].name'
+gh issue list -R $REPO --search "Trial in:title" --state open
+gh pr list -R $REPO
+gh label list -R $REPO --search factory:
+```
+
 ## After merging a new label
 
 Run `scripts/labels.sh` for every repo in `repos.txt`. Otherwise the label reaches
