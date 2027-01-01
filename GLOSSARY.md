@@ -18,8 +18,12 @@ What a review run leaves written on the pull request: the result, what it fixed,
 _Avoid_: report, approval (a verdict never approves)
 
 **Harness**:
-The coding agent program a run drives, such as Claude Code.
+The coding agent program a run drives: Claude Code or Copilot CLI.
 _Avoid_: engine, agent CLI
+
+**Credential**:
+What the harness signs in with. Each one belongs to a single harness, so giving a repo its credential also chooses its harness.
+_Avoid_: token, API key, as names for all of them
 
 **Caller**:
 The one workflow a repo carries to reach the factory. It names no task.

@@ -2,12 +2,12 @@ name: Harness
 description: >
   Runs one prompt file with a coding agent on the current working copy. Succeeds
   if the agent finished without error, which says nothing about how good the work is.
-  This file is the only place that knows which agent that is.
+  This directory is the only place that knows which agents those are.
 
 # Composite actions do not enforce `required`: run.sh rejects empty values.
 inputs:
   prompt-file:
-    description: Path of the prompt. Its first line may be a skill command.
+    description: Path of the prompt. It names skills in words, not as slash commands.
     required: true
   model:
     description: large, standard or small
@@ -16,7 +16,7 @@ inputs:
     description: low, medium or high
     required: true
   credential:
-    description: The agent's credential
+    description: What the agent signs in with. It also decides which agent runs.
     required: true
 
 runs:

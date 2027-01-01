@@ -5,7 +5,8 @@ root of this repo.
 
 ## After changing `harness/`
 
-Run the check on that branch and read its result. It spends subscription usage.
+Run the check on that branch and read its result. It runs each harness, and spends
+usage of both.
 
 ```bash
 gh workflow run harness-check.yml --ref <branch>
@@ -17,7 +18,7 @@ Run `scripts/labels.sh` for every repo in `repos.txt`. Otherwise the label reach
 each one with its next run, and one that starts a task cannot be used until then.
 
 ```bash
-for repo in $(cat repos.txt); do bash scripts/labels.sh "$repo"; done
+for repo in $(cut -d' ' -f1 repos.txt); do bash scripts/labels.sh "$repo"; done
 ```
 
 ## Secrets
@@ -27,7 +28,7 @@ copy.
 
 | Secret | In the entry | What it is |
 |---|---|---|
-| `HARNESS_CREDENTIAL` | Password | What the coding agent signs in with |
+| `HARNESS_CREDENTIAL` | One of the [credentials](#credentials) | What the coding agent signs in with |
 | `FACTORY_APP_KEY` | Attachment `key.pem` | Private key of the app `carnero-factory` |
 | `FACTORY_IMAGES_TOKEN` | Attribute `images-token` | Javi's personal token, only to upload images |
 
@@ -35,13 +36,59 @@ When one changes, **Javi** updates the entry. Then copy them to every repo, in a
 window of its own:
 
 ```bash
-mintty -h error -e bash scripts/set-secrets.sh $(cat repos.txt)
+mintty -h error -e bash scripts/set-secrets.sh $(cut -d' ' -f1 repos.txt)
 ```
 
 **Javi** types the KeePassXC master password there, so it never reaches you. The
 window closes if it worked and stays open with the error if not.
 
 Done when `gh secret list -R <repo>` shows the new dates in each repo.
+
+## Credentials
+
+`repos.txt` gives the credential of each repo, and that decides its harness. To move a
+repo to another one, change its line and copy its secrets again.
+
+| In `repos.txt` | In the entry | Harness | What it is |
+|---|---|---|---|
+| `claude` | Password | Claude Code | Token from `claude setup-token` |
+| `copilot` | Attribute `copilot` | Copilot CLI | Javi's fine-grained token, which spends his Copilot licence |
+| `copilot-byok` | Attribute `copilot-byok` | Copilot CLI | JSON with a model provider of our own. It needs no Copilot licence |
+
+**`copilot`.** **Javi** creates it at
+<https://github.com/settings/personal-access-tokens/new>: resource owner `emepetres`,
+no repository access beyond public ones, and only the account permission
+`Copilot Requests`. The models it uses are in `harness/copilot.sh`.
+
+**`copilot-byok`.** A Copilot
+[`providers.json`](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-byok-models)
+whose models have the ids `large`, `standard` and `small`, each with the name the
+provider knows it by in `wireModel`. Set the real limits of each model. Runs hide the
+URL and the key in their logs.
+
+```json
+{
+  "providers": [
+    { "name": "company", "type": "openai", "baseUrl": "https://example.com/v1", "apiKey": "..." }
+  ],
+  "models": [
+    {
+      "id": "large", "provider": "company", "wireModel": "...",
+      "maxPromptTokens": 200000, "maxOutputTokens": 32000,
+      "capabilities": { "supports": { "toolCalls": true, "streaming": true, "vision": true, "reasoning_effort": ["low", "medium", "high"] } }
+    }
+  ]
+}
+```
+
+GPT models may need `"wireApi": "responses"` in the provider.
+
+The harness check has secrets of its own in this repo: `HARNESS_CREDENTIAL` for Claude
+and `HARNESS_CREDENTIAL_COPILOT` for Copilot. **Javi** pastes each one when this asks:
+
+```bash
+gh secret set HARNESS_CREDENTIAL_COPILOT -R emepetres/factory
+```
 
 ## The images token
 

@@ -11,9 +11,9 @@ them against the code, which may have changed since.
 
 Read CODING_STANDARDS.md if the repository has one.
 
-Call the Skill tool with "mattpocock-skills:tdd" where possible. Nobody can
-answer questions during this run: choose the seams under test yourself, and
-decide anything else a skill tells you to ask or confirm.
+Load the `tdd` skill of the `mattpocock-skills` plugin, and follow it where
+possible. Nobody can answer questions during this run: choose the seams under
+test yourself, and decide anything else a skill tells you to ask or confirm.
 
 Run typechecking and single test files regularly, and the full test suite once
 at the end. Don't review your own work with `code-review`: a separate review

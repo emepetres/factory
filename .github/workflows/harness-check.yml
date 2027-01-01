@@ -9,7 +9,12 @@ permissions:
 
 jobs:
   works:
+    name: works with ${{ matrix.credential }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        credential: [HARNESS_CREDENTIAL, HARNESS_CREDENTIAL_COPILOT]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,29 +27,31 @@ jobs:
           # Add a greeting
 
           Add `greeting.txt` at the root of the repository, containing exactly
-          `hello factory`. It needs no tests and no code review.
+          `hello factory`. It needs no tests.
           TICKET
-          cat > /tmp/prompt.md <<'PROMPT'
-          /mattpocock-skills:implement /tmp/issue.md
+          cat > /tmp/prompt.md <<PROMPT
+          Build the ticket in /tmp/issue.md, in one commit on the current branch.
 
-          Nobody can answer questions during this run. Finish with one commit on
-          the current branch and a clean working tree.
+          Then load the \`code-review\` skill of the \`mattpocock-skills\` plugin, and
+          follow it. The fixed point is \`$GITHUB_SHA\`. The spec is /tmp/issue.md. Write
+          its report to /tmp/verdict.md and fix nothing.
+
+          Nobody can answer questions during this run. Finish with that one commit
+          and a clean working tree.
           PROMPT
       - uses: ./harness
-        timeout-minutes: 5
+        timeout-minutes: 10
         with:
           prompt-file: /tmp/prompt.md
           model: small
           effort: low
-          credential: ${{ secrets.HARNESS_CREDENTIAL }}
-      - name: The skill was loaded and expanded
-        run: |
-          grep -h '"subtype":"init"' "$RUNNER_TEMP"/harness.*/events.jsonl |
-            jq -e '.slash_commands | index("mattpocock-skills:implement")'
-          # Only the expanded skill holds this sentence; the prompt does not.
-          grep -rqF 'Implement the work described by the user' ~/.claude/projects
+          credential: ${{ secrets[matrix.credential] }}
+      - name: The skill was loaded
+        # Only the body of the skill holds this sentence; its description does not.
+        run: grep -rqF --include=events.jsonl 'does the code conform to this repo' "$RUNNER_TEMP"/harness.*
       - name: One commit, only the requested file, nothing else touched
         run: |
+          test -s /tmp/verdict.md
           test "$(git rev-list --count "$GITHUB_SHA"..HEAD)" = 1
           test "$(git diff --name-only "$GITHUB_SHA" HEAD)" = greeting.txt
           test "$(cat greeting.txt)" = "hello factory"
@@ -57,9 +64,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { case: a bad credential, model: small, effort: low, credential: not-a-token }
-          - { case: an unknown model, model: huge, effort: low, credential: not-a-token }
-          - { case: an unknown effort, model: small, effort: extreme, credential: not-a-token }
+          - { case: a bad Claude token, model: small, effort: low, credential: sk-ant-oat01-bad }
+          - { case: a bad GitHub token, model: small, effort: low, credential: github_pat_bad }
+          - case: a provider that does not answer
+            model: small
+            effort: low
+            credential: '{"providers":[{"name":"none","baseUrl":"http://127.0.0.1:9/v1","apiKey":"bad"}],"models":[{"id":"small","provider":"none"}]}'
+          - { case: a provider without the model, model: small, effort: low, credential: '{"providers":[],"models":[]}' }
+          - { case: an unknown credential, model: small, effort: low, credential: not-a-token }
+          - { case: an unknown model, model: huge, effort: low, credential: sk-ant-oat01-bad }
+          - { case: an unknown effort, model: small, effort: extreme, credential: sk-ant-oat01-bad }
           - { case: no credential, model: small, effort: low, credential: "" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -5,7 +5,7 @@ How a repo joins the factory. You do every step except those marked **Javi**.
 
 ## 1. Check that the repo qualifies
 
-- It is software, personal and public. The credential is approved for public
+- It is software, personal and public. The credentials are approved for public
   repos only.
 - It has tests that prove something. If not, stop: writing them is earlier work,
   in its own PR.
@@ -50,7 +50,10 @@ gh api graphql -f id="$(gh api repos/$REPO --jq .node_id)" -f query='
   }'
 ```
 
-**Secrets.** Also from the root of this repo, open the script in a window of its own:
+**Secrets.** Add `owner/name credential` to `repos.txt`, with one of the credentials
+in [maintaining.md](maintaining.md#credentials): it decides which harness works on the
+repo. Ask Javi which one. Then, also from the root of this repo, open the script in a
+window of its own:
 
 ```bash
 mintty -h error -e bash scripts/set-secrets.sh $REPO
@@ -83,9 +86,9 @@ PR names the step. If the step is `token`, the app is
 not installed on the repo or its key is wrong. If a text says that some images
 could not be uploaded, see [the images token](maintaining.md#the-images-token).
 
-## 5. Add it to the list
+## 5. Land it in the list
 
-Add `owner/name` to `repos.txt`, in a PR to this repo.
+Land the line you added to `repos.txt`, in a PR to this repo.
 
 ## Leaving
 
