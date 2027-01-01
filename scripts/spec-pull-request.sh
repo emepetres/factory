@@ -7,13 +7,16 @@ set -euo pipefail
 usage="usage: spec-pull-request.sh SPEC BRANCH DEFAULT_BRANCH"
 number=${1:?$usage} branch=${2:?$usage} default=${3:?$usage}
 here=$(dirname "$0")
-body=$(mktemp)
+body=$(mktemp) summaries=$(mktemp)
 
 spec=$(bash "$here/spec.sh" "$GH_REPO" "$number")
 open=$(gh pr list --head "$branch" --base "$default" --state open --json number,body,isCrossRepository \
   --jq 'map(select(.isCrossRepository | not))[0] // empty')
 
-jq -j '.body // ""' <<<"${open:-"{}"}" | python3 "$here/describe.py" "$spec" "$RUN_URL" > "$body"
+for ticket in $(jq '.tickets[] | select(.state == "CLOSED") | .number' <<<"$spec"); do
+  bash "$here/summaries.sh" "$ticket"
+done > "$summaries"
+jq -j '.body // ""' <<<"${open:-"{}"}" | python3 "$here/describe.py" "$spec" "$summaries" "$RUN_URL" > "$body"
 
 if [ -n "$open" ]; then
   pull_request=$(jq .number <<<"$open")

@@ -35,8 +35,21 @@ Rules for the work:
   your ticket is not integrated if it fails.
 - Keep the change small where other tickets may touch the same lines: your work is
   merged with theirs.
+- When the change shows in the UI, save one before and one after screenshot as PNGs in
+  /tmp/evidence/, taken with `agent-browser`: the pair that best proves the change. Take
+  the before one before you change anything. Leave no other files there, however many
+  views you check.
 - Commit with `git commit` on the current branch. If a hook rejects a commit, fix the
   work and commit again, without `--no-verify`. Never rewrite the commits that were
   already there.
 - Finish with at least one commit and a clean working tree. The workflow pushes and
   merges it; you have no GitHub token.
+
+Write /tmp/summary.md for whoever reviews the whole spec. It is published on your ticket
+and in the pull request, next to those of the other tickets, so keep it under 300 words:
+what you built, what you left out, and any decision you made that the ticket left open.
+Do not repeat the ticket or list files. If you took screenshots, show each one by its
+absolute path, with what it shows as the alt text:
+`![what it shows](/tmp/evidence/after.png)`. Name the files with letters, digits, `-` and
+`_` only: the workflow uploads them. Leave out any `Closes` line: the workflow closes
+your ticket.

@@ -185,7 +185,7 @@ factory's repos and to the one permission below.
 
 A text that says "Some images could not be uploaded" comes from a run with a
 warning for each image, which carries GitHub's answer. The images are still in the
-`evidence` artifact of that run.
+artifacts of that run: `evidence`, or `ticket-<number>` if it was building a spec.
 
 - `Bad credentials`: the token expired, was revoked, or the repo lacks the secret.
   Renew it, or copy the secrets again.

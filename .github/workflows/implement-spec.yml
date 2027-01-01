@@ -151,6 +151,12 @@ jobs:
       - if: hashFiles('.github/actions/setup/action.yml') != ''
         uses: ./.github/actions/setup
 
+      # Not cached, as in the implement task.
+      - name: Install agent-browser
+        run: |
+          npm install --global --silent agent-browser@0.45.1
+          agent-browser install
+
       - name: Open the branch
         run: |
           git config user.name "carnero-factory[bot]"
@@ -202,6 +208,11 @@ jobs:
           mkdir -p "/tmp/result/$TICKET"
           jq -n --argjson ticket "$TICKET" --arg branch "$TICKET_BRANCH" --arg commit "$(git rev-parse HEAD)" \
             '{$ticket, $branch, $commit}' | tee "/tmp/result/$TICKET/result.json"
+
+      - name: Add the summary and its screenshots to the result
+        run: |
+          cp /tmp/summary.md "/tmp/result/$TICKET/" || echo "::warning::The agent left no summary."
+          [ ! -d /tmp/evidence ] || cp -r /tmp/evidence "/tmp/result/$TICKET/"
 
       # What `integrate` knows of the ticket. Without it, the ticket is not built. Its
       # files are in a directory with its number, because the action that downloads
@@ -280,16 +291,30 @@ jobs:
           FOUND: ${{ steps.merge.outputs.found }}
         run: bash /tmp/factory/scripts/push.sh "https://github.com/$GH_REPO.git" "$BRANCH" "$FOUND"
 
-      - name: Close the tickets
+      # A step of its own, so that no other gets this token. If it fails, the summaries
+      # go out without images: they are not worth losing the wave.
+      - name: Upload the screenshots that the summaries show
+        if: needs.plan.outputs.result == 'build'
+        env:
+          IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
+        run: |
+          for ticket in $(jq '.[]' <<<"$WAVE"); do
+            [ -f "/tmp/tickets/$ticket/summary.md" ] || continue
+            {
+              rm -rf /tmp/evidence &&
+                mkdir -p "/tmp/tickets/$ticket/evidence" &&
+                cp -r "/tmp/tickets/$ticket/evidence" /tmp/evidence &&
+                bash /tmp/factory/scripts/upload-images.sh "/tmp/tickets/$ticket/summary.md"
+            } || echo "::warning::The screenshots of #$ticket were not uploaded."
+          done
+
+      - name: Publish the summaries and close the tickets
         if: needs.plan.outputs.result == 'build'
         shell: bash
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
         run: |
-          for ticket in $(jq '.[]' <<<"$WAVE"); do
-            jq -r '"\(.ticket) \(.branch)"' "/tmp/tickets/$ticket/result.json"
-          done > /tmp/branches.txt
-          bash /tmp/factory/scripts/close-tickets.sh "$BRANCH" < /tmp/branches.txt
+          jq '.[]' <<<"$WAVE" | bash /tmp/factory/scripts/close-tickets.sh "$BRANCH" /tmp/tickets
 
       # Until the spec is finished, its label keeps the resolve task away.
       - id: pull-request

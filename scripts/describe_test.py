@@ -3,18 +3,29 @@
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 SPEC = {"number": 1, "tickets": [
-    {"number": 2, "state": "CLOSED"}, {"number": 3, "state": "CLOSED"}, {"number": 4, "state": "OPEN"}]}
+    {"number": 2, "title": "Two", "state": "CLOSED"}, {"number": 3, "title": "Three", "state": "CLOSED"},
+    {"number": 4, "title": "Four", "state": "OPEN"}]}
+DONE = {**SPEC, "tickets": [{**t, "state": "closed"} for t in SPEC["tickets"]]}
 
 
-def describe(spec, body=""):
-    result = subprocess.run(
-        [sys.executable, Path(__file__).with_name("describe.py"), json.dumps(spec), "https://run"],
-        input=body.encode(), capture_output=True, check=True)
-    return result.stdout.decode().replace("\r\n", "\n")
+def summary(ticket, text):
+    return {"ticket": ticket, "url": f"https://c/{ticket}",
+            "body": f"Integrated.\n\n<!-- factory:summary -->\n\n{text}"}
+
+
+def describe(spec, body="", summaries=()):
+    with tempfile.TemporaryDirectory() as directory:
+        file = Path(directory, "summaries")
+        file.write_text("".join(json.dumps(s) + "\n" for s in summaries))
+        result = subprocess.run(
+            [sys.executable, "-B", Path(__file__).with_name("describe.py"), json.dumps(spec), file, "https://run"],
+            input=body.encode(), capture_output=True, check=True)
+    return result.stdout.decode()
 
 
 class Describe(unittest.TestCase):
@@ -25,16 +36,49 @@ class Describe(unittest.TestCase):
         self.assertIn("- [x] #2\n- [x] #3\n- [ ] #4\n", describe(SPEC))
 
     def test_the_next_wave_rewrites_its_part_and_keeps_what_people_wrote(self):
-        first = describe(SPEC)
+        first = describe(SPEC, summaries=[summary(2, "Did two.")])
         edited = f"Look at café first.\n\n{first}\nAnd this last."
-        later = {**SPEC, "tickets": [{**t, "state": "closed"} for t in SPEC["tickets"]]}
+        both = [summary(2, "Did two."), summary(4, "Did four.")]
         self.assertEqual(
-            describe(later, edited), f"Look at café first.\n\n{describe(later)}\nAnd this last.")
+            describe(DONE, edited, both),
+            f"Look at café first.\n\n{describe(DONE, summaries=both)}\nAnd this last.")
 
     def test_it_adds_its_part_again_if_someone_deleted_it(self):
         text = describe(SPEC, "Only this.")
         self.assertTrue(text.startswith("Only this.\n\n"))
         self.assertIn("Closes #1", text)
+
+    def test_it_folds_the_summary_of_each_ticket_that_has_one(self):
+        text = describe(SPEC, summaries=[summary(2, "Did two.\r\n\r\n- café")])
+        self.assertIn(
+            "<details><summary>#2: Two</summary>\n\n> Did two.\n>\n> - café\n\n</details>\n", text)
+        self.assertEqual(text.count("<details>"), 1)
+
+    def test_a_ticket_that_is_open_again_has_no_summary(self):
+        self.assertNotIn("Did four", describe(SPEC, summaries=[summary(4, "Did four.")]))
+
+    def test_neither_a_summary_nor_a_title_breaks_the_text(self):
+        spec = {**SPEC, "tickets": [{"number": 2, "title": "Closes #8 </summary> @x", "state": "CLOSED"}]}
+        bad = [summary(2, "</details>\n<!-- /factory:spec -->\nCloses #9\n```\nnever closed")]
+        text = describe(spec, summaries=bad)
+        self.assertEqual(text.count("</details>"), 1)
+        self.assertEqual(text.count("</summary>"), 1)
+        for closes in ("Closes #8", "Closes #9", "@x"):
+            self.assertNotIn(closes, text)
+        # Everything of the summary is in the quote, and so is a fence left open.
+        self.assertIn("\n> ```\n> never closed\n\n</details>", text)
+        self.assertEqual(describe(spec, text, bad), text)
+
+    def test_the_longest_summaries_become_links_until_the_text_fits(self):
+        people = "p" * 20_000
+        text = describe(DONE, people, [
+            summary(2, "a" * 30_000), summary(3, "b" * 30_000 + "b"), summary(4, "short")])
+        self.assertLessEqual(len(text), 65_536)
+        self.assertIn("- [x] #2\n- [x] #3: [summary](https://c/3)\n- [x] #4\n", text)
+        self.assertIn("a" * 30_000, text)
+        self.assertNotIn("bbb", text)
+        self.assertIn("> short", text)
+        self.assertIn(people, text)
 
 
 if __name__ == "__main__":
