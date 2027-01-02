@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Opens the draft pull request of a spec, or brings its text up to date if it is
 # already open. Prints its number.
-# Usage: GH_TOKEN=... GH_REPO=... RUN_URL=... spec-pull-request.sh SPEC BRANCH DEFAULT_BRANCH
+# CI is the directory with what integrate.sh leaves of the checks that failed.
+# Usage: GH_TOKEN=... GH_REPO=... RUN_URL=... spec-pull-request.sh SPEC BRANCH DEFAULT_BRANCH CI
 set -euo pipefail
 
-usage="usage: spec-pull-request.sh SPEC BRANCH DEFAULT_BRANCH"
-number=${1:?$usage} branch=${2:?$usage} default=${3:?$usage}
+usage="usage: spec-pull-request.sh SPEC BRANCH DEFAULT_BRANCH CI"
+number=${1:?$usage} branch=${2:?$usage} default=${3:?$usage} ci=${4:?$usage}
 here=$(dirname "$0")
 body=$(mktemp) summaries=$(mktemp)
 
@@ -16,7 +17,7 @@ open=$(gh pr list --head "$branch" --base "$default" --state open --json number,
 for ticket in $(jq '.tickets[] | select(.state == "CLOSED") | .number' <<<"$spec"); do
   bash "$here/summaries.sh" "$ticket"
 done > "$summaries"
-jq -j '.body // ""' <<<"${open:-"{}"}" | python3 "$here/describe.py" "$spec" "$summaries" "$RUN_URL" > "$body"
+jq -j '.body // ""' <<<"${open:-"{}"}" | python3 "$here/describe.py" "$spec" "$summaries" "$RUN_URL" "$ci" > "$body"
 
 if [ -n "$open" ]; then
   pull_request=$(jq .number <<<"$open")

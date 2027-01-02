@@ -65,6 +65,10 @@ real secrets and spends its quota: keep the tickets tiny. Everything is public.
    When the spec stops, resume it as a person would: add the label yourself, then push.
    Who added it last decides whether failed tickets are built again.
 
+   To try a failure that only CI catches, commit a workflow with a check of its own,
+   `on: pull_request`, to `agent/spec-<number>` between two waves, and wait for it to end
+   before starting the next one.
+
    The last run finds no open ticket and adds `factory:review`, which starts a real
    review. To skip it, do not start that run.
 

@@ -5,10 +5,15 @@
 # is taken out without leaving a trace, and the others go on. If it is the default
 # branch, the script fails: nothing can be integrated. It pushes nothing.
 #
+# Between the default branch and the tickets, an agent tries once to fix the checks that
+# failed on the pull request. Whatever it gets, the tickets go on. Without tickets it does
+# not try: after the last wave, that is for whoever reads the pull request.
+#
 # It runs in a clone of the repo, with its remote branches up to date and the setup done.
 # The branch is the remote's or, if there is none, starts from the default branch. The
 # standard input has one line for each ticket: its number and the commit to merge.
 #
+# PROMPT is the file with the prompt for merges, and CI_PROMPT the one for those checks.
 # AGENT is the command that runs an agent, with the inputs of harness/run.sh in its
 # environment. CREDENTIAL is for it only: the check does not get it. MINUTES is how long
 # agents may take in all.
@@ -19,10 +24,13 @@
 #   failed/<n>.md    why ticket <n> was taken out
 #   solved/<n>.md    what the agent says that it did to integrate ticket <n>
 #   stopped.md       why the script failed, if a person has to look at it
+#   ci/fixed.md      what the agent says that it did about the checks that failed, or
+#   ci/failed.md     why it could not fix them
+# It has to find there ci/checks.json, from checks.sh, if something is known of them.
 # If the directory already has that from an earlier try, whose push was refused because
 # the branch had moved, the new commits are merged into that result. Only if that cannot
 # be done does it start again, on top of them.
-# Usage: CHECK=... PROMPT=... AGENT=... CREDENTIAL=... integrate.sh BRANCH DEFAULT_BRANCH DIRECTORY < tickets
+# Usage: CHECK=... PROMPT=... CI_PROMPT=... AGENT=... CREDENTIAL=... integrate.sh BRANCH DEFAULT_BRANCH DIRECTORY < tickets
 set -euo pipefail
 
 # No hooks: they are for people's commits, and could reject a merge.
@@ -66,25 +74,18 @@ check_failed() {
     "$1" "$(tail -n 30 "$work/check.log" | cut -c 1-300)"
 }
 
-# solve BEFORE COMMIT MERGED NAME PROBLEM: an agent finishes or repairs the merge of
-# COMMIT into BEFORE. MERGED is the tree that Git makes on its own. It says in `reason`
-# why it could not.
-solve() {
-  local before=$1 commit=$2 merged=$3 name=$4 problem=$5 left made=
+# ask PROMPT PROBLEM WORKFLOWS BEFORE [COMMIT...]: an agent works on what is checked out.
+# What it leaves has to pass the check, contain those commits and have the same workflow
+# files as WORKFLOWS. If not, it says why in `reason`.
+ask() {
+  local prompt=$1 problem=$2 workflows=$3 before=$4 commit left
+  shift 3
   left=$((MINUTES * 60 - SECONDS))
   [ "$left" -ge 300 ] || { reason="$problem There was no time left for an agent to try."; return 1; }
   [ "$left" -le 1800 ] || left=1800
-  # If Git finished the merge, its commit has to stay too.
-  git rev-parse --verify --quiet MERGE_HEAD > /dev/null || made=$(git rev-parse HEAD)
-  git update-ref refs/factory/head "$before"
-  git update-ref refs/factory/incoming "$commit"
   rm -f "$work/blocked.md" "$work/resolution.md"
   cat > "$work/prompt.md" <<PROMPT
 $prompt
-
-## This merge
-
-It brings $name into \`$branch\`. $problem
 
 The repo's check is \`$CHECK\`. Its last output, if it ran, is in $work/check.log.
 What you leave goes in $work/resolution.md or $work/blocked.md.
@@ -102,14 +103,58 @@ PROMPT
   reason=
   tidy || reason="left a repo that Git cannot read"
   [ "$(git symbolic-ref --quiet HEAD)" = "refs/heads/$branch" ] || reason="left another branch checked out"
-  for commit in "$before" "$commit" $made; do
+  [ "$(git rev-parse HEAD)" != "$before" ] || reason="changed nothing"
+  for commit in "$@"; do
     git merge-base --is-ancestor "$commit" HEAD || reason="did not finish the merge, or rewrote commits"
   done
   # Not with `grep -q`: it stops reading, and then the pipe fails as if there were none.
   [ -z "$(git diff "$before" HEAD | grep -E '^\+(<{7}|>{7}) ')" ] || reason="left conflict marks"
-  git diff --quiet "$merged" HEAD -- .github/workflows || reason="edited workflow files"
+  git diff --quiet "$workflows" HEAD -- .github/workflows || reason="edited workflow files"
   [ -z "$reason" ] || { reason="$problem The agent that tried $reason."; return 1; }
   passes_check || { reason=$(check_failed "after what an agent did to solve this: $problem"); return 1; }
+}
+
+# solve BEFORE COMMIT MERGED NAME PROBLEM: an agent finishes or repairs the merge of
+# COMMIT into BEFORE. MERGED is the tree that Git makes on its own.
+solve() {
+  local before=$1 commit=$2 merged=$3 name=$4 problem=$5 made=
+  # If Git finished the merge, its commit has to stay too.
+  git rev-parse --verify --quiet MERGE_HEAD > /dev/null || made=$(git rev-parse HEAD)
+  git update-ref refs/factory/head "$before"
+  git update-ref refs/factory/incoming "$commit"
+  ask "$prompt
+
+## This merge
+
+It brings $name into \`$branch\`. $problem" "$problem" "$merged" "$before" "$commit" $made
+}
+
+# One try per wave, which is why a second try of the script never asks again.
+fix_checks() {
+  local before
+  if [ -f "$out/ci/fixed.md" ]; then
+    rm "$out/ci/fixed.md"
+    echo "An agent did fix them, but someone pushed to \`$branch\` meanwhile, and the fix was lost." > "$out/ci/failed.md"
+  fi
+  [ ! -f "$out/ci/failed.md" ] && [ -n "$tickets" ] && [ -f "$out/ci/checks.json" ] &&
+    jq -e '.failed != []' "$out/ci/checks.json" > /dev/null || return 0
+
+  echo "::group::Fix the checks that failed on the pull request"
+  keep_copy
+  before=$(git rev-parse HEAD)
+  if ask "$(cat "$CI_PROMPT")
+
+## This branch
+
+\`git diff origin/$default...HEAD\` is what the spec has changed so far." "Some checks failed on the pull request." "$before" "$before"; then
+    [ -s "$work/resolution.md" ] || echo "It does not say what it did." > "$work/resolution.md"
+    cp "$work/resolution.md" "$out/ci/fixed.md"
+  else
+    undo
+    printf '%s\n' "$reason" | tee "$out/ci/failed.md"
+    echo "::warning::The checks that failed on the pull request could not be fixed."
+  fi
+  echo "::endgroup::"
 }
 
 # bring_in COMMIT NAME: fails with a `reason`, and then it changes nothing.
@@ -173,6 +218,7 @@ start_over() {
     printf 'Could not bring `%s` into `%s`. %s\n' "$default" "$branch" "$reason" | tee "$out/stopped.md"
     die "$default cannot be brought into $branch."
   fi
+  fix_checks
   while read -r number commit; do
     [ -n "$number" ] || continue
     if bring_in "$commit" "ticket #$number"; then
@@ -188,7 +234,7 @@ start_over() {
 main() {
   local usage="usage: integrate.sh BRANCH DEFAULT_BRANCH DIRECTORY"
   branch=${1:?$usage} default=${2:?$usage} out=${3:?$usage}
-  : "${CHECK:?}" "${AGENT:?}" "${PROMPT:?}" "${MINUTES:=120}"
+  : "${CHECK:?}" "${AGENT:?}" "${PROMPT:?}" "${CI_PROMPT:?}" "${MINUTES:=120}"
   remote=origin/$branch reason=
   credential=${CREDENTIAL:-}
   unset CREDENTIAL

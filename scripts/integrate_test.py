@@ -1,6 +1,7 @@
 """Tests of merge-ahead.sh, integrate.sh, publish-branch.sh and push.sh, on a local repo
 with a bare remote and a fake agent."""
 
+import functools
 import json
 import os
 import shutil
@@ -15,25 +16,37 @@ BRANCH = "agent/spec-1"
 SOLVE = "echo both > same.txt; git add .; git commit -q --no-edit; "
 
 
+@functools.cache
+def template():
+    """What every test starts from, made once: processes are slow to start on Windows."""
+    directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    repo = Repo()
+    repo.root = Path(directory.name)
+    # Without the sample hooks, which are most of the files of a new repo.
+    repo.git("init", "--quiet", "--bare", "--initial-branch=main", "--template=", "remote.git", cwd=repo.root)
+    repo.commit(repo.clone("person"), "main", "start.txt")
+    repo.clone("runner")
+    return directory
+
+
 class Repo(unittest.TestCase):
+    remote = "../remote.git"  # Relative, so that it is still the remote in a copy.
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.git("init", "--quiet", "--bare", "--initial-branch=main", "remote.git", cwd=self.root)
-        self.remote = (self.root / "remote.git").as_posix()
-        self.person = self.clone("person")
-        self.commit(self.person, "main", "start.txt")
-        self.runner = self.clone("runner")
+        shutil.copytree(template().name, self.root, dirs_exist_ok=True)
+        self.person, self.runner = self.root / "person", self.root / "runner"
 
     def git(self, *args, cwd):
         return subprocess.run(
             ["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
     def clone(self, name):
-        self.git("clone", "--quiet", self.remote, name, cwd=self.root)
+        self.git("clone", "--quiet", "--template=", "remote.git", name, cwd=self.root)
         where = self.root / name
-        for key, value in {"user.name": name, "user.email": f"{name}@example.com",
+        for key, value in {"remote.origin.url": self.remote, "user.name": name, "user.email": f"{name}@example.com",
                            "core.autocrlf": "false"}.items():
             self.git("config", key, value, cwd=where)
         return where
@@ -58,25 +71,30 @@ class Repo(unittest.TestCase):
         result.output = (result.stdout + result.stderr).decode()
         return result
 
-    def integrate(self, *tickets, check="true", agent="exit 9", again=False, **env):
+    def integrate(self, *tickets, check="true", agent="exit 9", again=False, failed=(), **env):
         """Runs integrate.sh. The agent is a few lines of shell, which leave its prompt in
-        `prompts` and find in $WORK the directory where it writes."""
+        `prompts` and find in $WORK the directory where it writes. `failed` are the checks
+        that failed on the pull request."""
         if not again:
             shutil.rmtree(self.root / "out", ignore_errors=True)
+            (self.root / "out/ci").mkdir(parents=True)
+            (self.root / "out/ci/checks.json").write_text(json.dumps({"failed": list(failed)}))
         self.git("fetch", "--quiet", "--prune", "origin", cwd=self.runner)
         lines = "".join(f"{number} {commit}\n" for number, commit in tickets)
         (self.root / "prompt.md").write_text("Solve it.\n", newline="\n")
+        (self.root / "ci.md").write_text("Fix CI.\n", newline="\n")
         prompts = (self.root / "prompts").as_posix()
         agent = (f'cat "$PROMPT_FILE" >> "{prompts}"; echo "credential $CREDENTIAL" >> "{prompts}"\n'
                  f'WORK=$(dirname "$PROMPT_FILE")\n{agent}')
         return self.script(
             "integrate.sh", BRANCH, "main", (self.root / "out").as_posix(), stdin=lines, CHECK=check,
-            AGENT=agent, PROMPT=(self.root / "prompt.md").as_posix(), CREDENTIAL="secret", **env)
+            AGENT=agent, PROMPT=(self.root / "prompt.md").as_posix(),
+            CI_PROMPT=(self.root / "ci.md").as_posix(), CREDENTIAL="secret", **env)
 
-    def agents(self):
-        """How many agents started."""
+    def agents(self, prompt="Solve it."):
+        """How many agents started with a prompt."""
         prompts = self.root / "prompts"
-        return prompts.read_text().count("Solve it.") if prompts.exists() else 0
+        return prompts.read_text().count(prompt) if prompts.exists() else 0
 
     def out(self, name):
         path = self.root / "out" / name
@@ -231,6 +249,72 @@ class Integrate(Repo):
         two = self.commit(self.person, "two", "two.txt", start="main")
         self.assertEqual(self.integrate((2, one), (3, two), check="cat").returncode, 0)
         self.assertIn("two.txt", self.files())
+
+
+class Ci(Repo):
+    """A pull request whose checks failed, and a wave with a ticket for it."""
+    FAILED = [{"name": "ci / e2e", "url": "https://x", "job": 5}]
+    FIX = 'echo fix > fix.txt; git add .; git commit -qm Fix; echo "Done." > "$WORK/resolution.md"; '
+
+    def setUp(self):
+        super().setUp()
+        self.tip = self.commit(self.person, BRANCH, "ours.txt", start="main")
+        self.one = self.commit(self.person, "one", "one.txt", start="main")
+
+    def wave(self, agent, *tickets, **options):
+        result = self.integrate(*(tickets or [(2, self.one)]), agent=agent, **{"failed": self.FAILED, **options})
+        self.assertEqual(result.returncode, 0, result.output)
+
+    def test_an_agent_fixes_them_before_the_tickets_go_in(self):
+        self.wave(self.FIX)
+        self.assertEqual(self.files(), {"start.txt", "ours.txt", "one.txt", "fix.txt"})
+        self.assertEqual(self.agents("Fix CI."), 1)
+        self.assertEqual(self.out("ci/fixed.md"), "Done.\n")
+        self.assertIsNone(self.out("ci/failed.md"))
+        self.assertEqual(self.git("log", "-1", "--format=%s", cwd=self.runner), "Merge ticket #2 into agent/spec-1")
+
+    def test_no_agent_starts_if_none_failed_or_after_the_last_wave(self):
+        self.wave(self.FIX, failed=[])
+        self.assertEqual(self.integrate(agent=self.FIX, failed=self.FAILED).returncode, 0)
+        self.assertEqual(self.agents("Fix CI."), 0)
+        self.assertIsNone(self.out("ci/fixed.md"))
+        self.assertIsNone(self.out("ci/failed.md"))
+
+    def leaves_no_trace(self, why, agent, **options):
+        self.wave(agent, **options)
+        self.assertEqual(self.files(), {"start.txt", "ours.txt", "one.txt"})
+        self.assertNotIn("Fix", self.git("log", "--format=%s", cwd=self.runner))
+        self.assertIn(why, self.out("ci/failed.md"))
+        self.assertIsNone(self.out("ci/fixed.md"))
+
+    def test_a_fix_that_breaks_the_repos_check_leaves_no_trace_and_the_wave_goes_on(self):
+        self.leaves_no_trace("check fails", self.FIX, check="[ ! -e fix.txt ]")
+
+    def test_an_agent_that_gives_up_says_why(self):
+        self.leaves_no_trace("It is flaky.", self.FIX + 'echo "It is flaky." > "$WORK/blocked.md"')
+
+    def test_an_agent_that_changes_nothing_has_fixed_nothing(self):
+        self.leaves_no_trace("changed nothing", "touch fix.txt")
+
+    def test_an_agent_that_edits_workflows_has_fixed_nothing(self):
+        self.leaves_no_trace("workflow files", "mkdir -p .github/workflows; touch .github/workflows/x.yml; " + self.FIX)
+
+    def test_if_someone_pushes_meanwhile_the_fix_stays_and_is_not_tried_again(self):
+        self.wave(self.FIX)
+        self.commit(self.person, BRANCH, "theirs.txt")
+        self.wave("exit 9", again=True)
+        self.assertEqual(self.files(), {"start.txt", "ours.txt", "one.txt", "fix.txt", "theirs.txt"})
+        self.assertEqual(self.agents("Fix CI."), 1)
+        self.assertEqual(self.out("ci/fixed.md"), "Done.\n")
+
+    def test_if_their_commits_do_not_fit_it_the_fix_is_lost_and_said_so(self):
+        self.wave(self.FIX)
+        self.commit(self.person, BRANCH, "fix.txt", "theirs\n")
+        self.wave("exit 9", again=True)
+        self.assertEqual((self.runner / "fix.txt").read_text(), "theirs\n")
+        self.assertEqual(self.agents("Fix CI."), 1)
+        self.assertIn("pushed", self.out("ci/failed.md"))
+        self.assertIsNone(self.out("ci/fixed.md"))
 
 
 class MergeAhead(Repo):

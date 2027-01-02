@@ -3,11 +3,12 @@
 # `prepare` leaves notes for the implementers, and the tickets if there are none, and
 # `publish` puts them on GitHub. Each run does one wave: `plan` takes the tickets that
 # nothing blocks, `build` builds them at the same time, `collect` sets aside those that
-# failed, `merge` merges the others, with an agent where Git is not enough, `push` takes
-# the result to the integration branch, and `integrate` closes the tickets and starts the
-# next run by adding the label again. When no ticket is left, `integrate` hands the pull
-# request to the review. When something needs a person, `report` says on the spec what,
-# and adding the label again resumes from there.
+# failed, `merge` merges the others, with an agent where Git is not enough or where the
+# repo's CI failed after the previous wave, `push` takes the result to the integration
+# branch, and `integrate` closes the tickets and starts the next run by adding the label
+# again. When no ticket is left, `integrate` hands the pull request to the review. When
+# something needs a person, `report` says on the spec what, and adding the label again
+# resumes from there.
 # factory.yml calls it, one run at a time for each spec. Its prompts are in
 # tasks/implement-spec/.
 #
@@ -468,6 +469,11 @@ jobs:
     permissions: &merge-permissions
       contents: read
       issues: read
+      # To see what CI says of the pull request.
+      actions: read
+      checks: read
+      pull-requests: read
+      statuses: read
     env:
       TRY: 1
       # Only the tickets that were built.
@@ -508,6 +514,17 @@ jobs:
             jq -r '"\(.ticket) \(.commit)"' "/tmp/tickets/$ticket/result.json"
           done | tee /tmp/commits.txt
 
+      # What the previous wave left. In the second try, the result of the first has it. Not
+      # knowing it does not stop the wave. An agent reads the logs, so they come before it.
+      - name: See which checks failed on the pull request
+        if: env.TRY == '1'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash /tmp/factory/scripts/checks.sh "$BRANCH" "$DEFAULT_BRANCH" /tmp/integration/ci/checks.json /tmp/ci ||
+            echo "::warning::Could not see the checks of the pull request."
+
       - name: Merge what Git can, so that the setup installs what the tickets need
         shell: bash
         run: |
@@ -518,11 +535,12 @@ jobs:
       - if: hashFiles('.github/actions/setup/action.yml') != ''
         uses: ./.github/actions/setup
 
-      - name: Merge the default branch and the tickets, and check each merge
+      - name: Merge the default branch and the tickets, and fix the checks that failed
         shell: bash
         env:
           CHECK: ${{ inputs.check }}
           PROMPT: /tmp/factory/tasks/implement-spec/integrate.md
+          CI_PROMPT: /tmp/factory/tasks/implement-spec/ci.md
           AGENT: bash /tmp/factory/harness/run.sh
           CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
         run: |
@@ -703,12 +721,13 @@ jobs:
       # Until the spec is finished, its label keeps the resolve task away.
       - id: pull-request
         name: Open the draft pull request, or bring it up to date
-        if: env.RESULT == 'finish' || env.INTEGRATED != '[]'
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           LABELS_TOKEN: ${{ github.token }}
         run: |
-          number=$(bash /tmp/factory/scripts/spec-pull-request.sh "$SPEC" "$BRANCH" "$DEFAULT_BRANCH")
+          # Also when only what is known of its checks has changed.
+          [ "$RESULT" = finish ] || [ "$INTEGRATED" != '[]' ] || [ -f /tmp/integration/ci/checks.json ] || exit 0
+          number=$(bash /tmp/factory/scripts/spec-pull-request.sh "$SPEC" "$BRANCH" "$DEFAULT_BRANCH" /tmp/integration/ci)
           echo "number=$number" >> "$GITHUB_OUTPUT"
           GH_TOKEN=$LABELS_TOKEN gh pr edit "$number" --add-label factory:in-progress
 
