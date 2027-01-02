@@ -1,0 +1,177 @@
+# The tasks that leave a report on the issue and no code: today, research. From an issue
+# labelled `factory:<task>` to one comment, with the answer first and the full report
+# folded below it. There is no branch and no pull request, and the issue stays open.
+# factory.yml calls it, one run at a time for each task and issue.
+#
+# Everything that changes with the task comes from its name: its prompt is
+# tasks/<task>.md, the label `<task>` tells the other tasks what the issue is, and the
+# comment carries the mark `factory:<task>`, which scripts/ticket.sh trusts.
+#
+# The agent reads the web, where anybody writes, so it works in a job of its own that can
+# only read and never gets the app's key. The other two write, and run nothing of the
+# repo's.
+#
+# Labels move with the workflow's own token, because GitHub starts no run for what
+# it does: with the app's, each one would leave a skipped run in the repo's list.
+name: Legwork
+
+on:
+  workflow_call:
+    inputs:
+      task:
+        description: The name of the task, as in its label and its prompt.
+        type: string
+        required: true
+    secrets:
+      HARNESS_CREDENTIAL:
+        required: true
+      FACTORY_APP_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  GH_REPO: ${{ github.repository }}
+  ISSUE: ${{ github.event.issue.number }}
+  TASK: ${{ inputs.task }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  start:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - &factory
+        name: Get the factory's files at the commit of this workflow
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY: ${{ job.workflow_repository }}
+          COMMIT: ${{ job.workflow_sha }}
+        run: |
+          echo "$FACTORY at $COMMIT"
+          mkdir /tmp/factory
+          gh api "repos/$FACTORY/tarball/$COMMIT" | tar xz -C /tmp/factory --strip-components=1
+
+      # The request comes off now, so adding it again during the run queues another.
+      - name: Bring the repo's labels up to date and mark the start
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash /tmp/factory/scripts/labels.sh "$GH_REPO"
+          gh issue edit "$ISSUE" --add-label "factory:in-progress,$TASK" \
+            --remove-label "factory:$TASK,factory:blocked"
+
+  agent:
+    needs: start
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - *factory
+
+      # The branch as it is now: the event may be old if this run was queued.
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write the conversation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$ISSUE" > /tmp/issue.md
+          cat /tmp/issue.md
+          mkdir /tmp/report
+
+      - name: Set up the repo
+        if: hashFiles('.github/actions/setup/action.yml') != ''
+        uses: ./.github/actions/setup
+
+      - name: Agent
+        uses: $/harness
+        timeout-minutes: 45
+        with:
+          prompt-file: /tmp/factory/tasks/${{ inputs.task }}.md
+          model: large
+          effort: medium
+          credential: ${{ secrets.HARNESS_CREDENTIAL }}
+
+      - name: Hand over the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: report
+          path: /tmp/report/
+          if-no-files-found: error
+          overwrite: true
+
+  # It also runs when the others failed or were cancelled, to say so on the issue.
+  finish:
+    needs: [start, agent]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - *factory
+
+      - id: token
+        name: Get the app's token
+        if: always()
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-issues: write
+
+      - name: Get the report
+        if: needs.agent.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: report
+          path: /tmp/report
+
+      - id: publish
+        name: Publish the report
+        if: needs.agent.result == 'success'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          python3 /tmp/factory/scripts/report.py /tmp/report "$TASK" "$RUN_URL" > /tmp/comment.md
+          gh issue comment "$ISSUE" --body-file /tmp/comment.md
+
+      - name: Take off the mark of the start
+        env:
+          GH_TOKEN: ${{ github.token }}
+        if: steps.publish.outcome == 'success'
+        run: gh issue edit "$ISSUE" --remove-label factory:in-progress
+
+      # If `start` failed, the request may still be there, and adding a label that is
+      # already there starts nothing.
+      - name: Say on the issue what failed
+        if: always() && steps.publish.outcome != 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
+          WORKFLOW_TOKEN: ${{ github.token }}
+          STARTED: ${{ needs.start.result == 'success' }}
+        run: |
+          remove=factory:in-progress
+          [ "$STARTED" = true ] || remove+=,factory:$TASK
+          GH_TOKEN=$WORKFLOW_TOKEN gh issue edit "$ISSUE" --remove-label "$remove" --add-label factory:blocked
+          what=$(GH_TOKEN=$WORKFLOW_TOKEN bash /tmp/factory/scripts/jobs.sh | jq -r 'map(select(.step))[0] // empty
+            | "\(if .conclusion == "cancelled" then "was cancelled or ran out of time" else "failed" end) at step `\(.step)`"') || true
+          gh issue comment "$ISSUE" --body "[The $TASK run]($RUN_URL) ${what:-failed or was cancelled}.
+
+          To retry, add \`factory:$TASK\` again. Comment here first to guide it."

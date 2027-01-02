@@ -6,7 +6,8 @@ Read:
 
 - /tmp/batch.md: the issues to explore, each with comments from people with write
   access and the findings of earlier explorations. Take what people settled as
-  settled, and do not ask again what they answered.
+  settled, and do not ask again what they answered. An issue also brings the prototypes
+  and the research that block it: use what they found out.
 - /tmp/open-issues.json: the other open issues, only to look for duplicates.
 - /tmp/open-pull-requests.json: the open pull requests, with the issues each one
   closes. They are claims too. Their branches are at `origin/<headRefName>`, except

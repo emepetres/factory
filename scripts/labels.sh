@@ -12,6 +12,7 @@ label() { gh label create "$1" -R "$repo" --force --color "$2" --description "$3
 
 label factory:explore 1D76DB "Ask the software factory to explore this issue before anyone builds it"
 label factory:prototype D4C5F9 "Ask the software factory for a prototype of this issue, or to change the one it has"
+label factory:research C5DEF5 "Ask the software factory to answer this issue from primary sources"
 label factory:implement 5319E7 "Ask the software factory to build this issue"
 label factory:implement-spec 5319E7 "Ask the software factory to build this spec, ticket by ticket, in one pull request"
 label factory:review 0E8A16 "Ask the software factory to review this pull request"
@@ -33,6 +34,7 @@ outcome needs-info FBCA04 "Waiting for information that only someone else has"
 outcome ready-for-human 0E8A16 "Clear, but a person has to do it"
 outcome ready-to-close CFD3D7 "Already done, or its claims do not hold: close it if you agree"
 
-# Not an outcome, but it may be the team's too. On a pull request, and on the issue
-# that it answers.
+# Not outcomes, but they may be the team's too. They say what an issue is, and the first
+# one also goes on the pull request with the prototype.
 outcome prototype D4C5F9 "Throwaway code to answer a question: never merge it"
+outcome research C5DEF5 "A question answered from its sources, in a comment"
