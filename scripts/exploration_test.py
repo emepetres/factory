@@ -9,7 +9,8 @@ from pathlib import Path
 
 
 def entry(number, outcome="ready-for-agent", **fields):
-    return {"number": number, "outcome": outcome, "comment": "What was found.", **fields}
+    spec = {"spec": False} if outcome == "needs-grilling" else {}
+    return {"number": number, "outcome": outcome, "comment": "What was found.", **spec, **fields}
 
 
 def duplicate(number, original, **fields):
@@ -92,6 +93,16 @@ class Exploration(unittest.TestCase):
         for plan in ([], [entry(1)], [entry(1), entry(2), entry(3)], [entry(1), entry(2), entry(2)]):
             with self.subTest(plan):
                 self.assert_rejected(plan, "It needs one entry for each of [1, 2].", batch=[1, 2])
+
+    def test_needs_grilling_says_whether_it_expects_a_spec(self):
+        for spec in (True, False):
+            with self.subTest(spec):
+                self.assert_accepted([entry(1, "needs-grilling", spec=spec)])
+        error = "issue 1: its outcome is needs-grilling, and its spec is not true or false"
+        for bad in (None, "true", "", 1, 0, []):
+            with self.subTest(bad):
+                self.assert_rejected([entry(1, "needs-grilling", spec=bad)], error)
+        self.assert_rejected([{"number": 1, "outcome": "needs-grilling", "comment": "x"}], error)
 
     def test_a_prototype_comes_with_needs_grilling(self):
         self.assert_accepted([entry(1, "needs-grilling", prototype=PROTOTYPE)])

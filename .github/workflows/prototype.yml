@@ -225,10 +225,10 @@ jobs:
             printf "The code is in #%s, to check out with \`gh pr checkout %s\`. If this repo deploys previews, the link is there.\n\n" "$PR" "$PR"
             printf -- "- **To change it**, say here what you think, then add \`factory:prototype\` again. To start from scratch, close #%s first.\n" "$PR"
             if [ -n "$blocked" ]; then
-              printf -- "- **When it has answered the question**, write here what you decided and close this issue. Then add \`factory:implement\` to what it blocks: %s.\n\n" \
+              printf -- "- **When it has answered the question**, write here what you decided and close this issue. Then go back to what it blocks: %s. Settle there the questions that are still open, in a grilling session or however you prefer, and write what you decided before anyone asks for its build.\n\n" \
                 "$(paste -sd' ' <<<"$blocked")"
             else
-              printf -- "- **When it has answered the question**, write here what you decided, then add \`factory:implement\` to build it properly.\n\n"
+              printf -- "- **When it has answered the question**, write here what you decided, and settle any other open question. Then add \`factory:implement\` to build it properly. If it is too big for one run, write a spec, here or in a new issue, and add \`factory:implement-spec\` to it instead.\n\n"
             fi
             [ -z "$EVIDENCE_URL" ] || printf '[Download the screenshots and demos](%s). ' "$EVIDENCE_URL"
             printf 'Built by [this run](%s).\n' "$RUN_URL"

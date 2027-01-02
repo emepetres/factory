@@ -81,9 +81,14 @@ Write /tmp/plan.json after everything else: a JSON array with one object for
 each issue in the batch, and no others.
 
     [{"number": 12, "outcome": "ready-for-agent", "comment": "..."},
-     {"number": 14, "outcome": "needs-grilling", "comment": "...",
+     {"number": 14, "outcome": "needs-grilling", "comment": "...", "spec": false,
       "prototype": {"title": "...", "body": "..."}},
      {"number": 15, "duplicate_of": 12, "comment": "..."}]
+
+`spec` goes with every `needs-grilling`, and only there. It is `true` when you expect
+that, once the questions are settled, building it is too big for one run of one agent and
+one pull request: it would need a spec, split into tickets. Otherwise it is `false`. The
+workflow writes it in the comment, with what people have to do next.
 
 `prototype` is optional. Its `title` is `Prototype: ` and the question, in one line. Its `body` is for
 whoever builds it, who reads nothing else of yours: what has to be found out and why it
