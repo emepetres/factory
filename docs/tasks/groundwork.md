@@ -55,7 +55,11 @@ for a person is to add `factory:prototype`.
 
 ## What it triggers next
 
-Nothing. A person follows the steps, if there are any, and writes on the issue what came
+If [explore](explore.md) opened the ticket, the last of its tickets to end brings explore
+back to the issue that it blocks, to sum them up. That happens once: running it again later does not.
+It does not wait for the steps of a person.
+
+A person follows the steps, if there are any, and writes on the issue what came
 out. Then they close it or take `ready-for-human` off, or add `factory:groundwork` again for
 the factory to go on from there.
 
@@ -82,8 +86,9 @@ has to run again.
 
 ## In detail
 
-Every step of the workflow. It has three jobs: `start` marks the issue, `agent` does the
-work, and `finish` writes the result on the issue.
+Every step of the workflow. It has four jobs: `start` marks the issue, `agent` does the
+work, `finish` writes the result on the issue, and `come-back` brings
+[explore back](explore.md#coming-back) if this was the last ticket to end.
 
 ![Every step of the groundwork task](groundwork-detailed.excalidraw.png)
 
@@ -111,4 +116,4 @@ work, and `finish` writes the result on the issue.
 - **Tokens**: the agent gets none for GitHub. The app's token comments and closes. The workflow's own
   moves the labels, because GitHub starts no run for what it does.
 - **Time**: 10 minutes for `start`, 60 for `agent`, 45 of them for the agent itself at
-  most, and 10 for `finish`.
+  most, and 10 for each of the other two.

@@ -29,6 +29,10 @@ _Avoid_: investigation, spike, explore (that is another task: it finds out what 
 Each time that explore goes over an issue, with the tickets that it opens then. Those tickets are questions that block the issue, and not its sub-issues, as the tickets of a spec are.
 _Avoid_: round, iteration
 
+**Return**:
+A pass that explore starts on its own, when the tickets of an earlier one have finished, to sum them up.
+_Avoid_: callback, second exploration
+
 **Groundwork**:
 The task that does work whose result is a fact or something unblocked, and not code to merge. What needs access, or changes something real, it leaves as exact steps for a person.
 _Avoid_: chore, legwork (that is the workflow it shares with research), prototype (that is something to see or try)

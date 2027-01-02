@@ -40,7 +40,10 @@ Repos may be public, so the comment carries no secrets and no private data.
 
 ## What it triggers next
 
-Nothing. If the issue blocks another one, [Explore](explore.md),
+If [explore](explore.md) opened the ticket, the last of its tickets to end brings explore
+back to the issue that it blocks, to sum them up. That happens once: running it again later does not.
+
+If the issue blocks another one, [Explore](explore.md),
 [Prototype](prototype.md), [Implement](implement.md) and
 [Implement-spec](implement-spec.md) read the research when they work on that other one.
 Closed or open, it makes no difference to what they read.
@@ -62,8 +65,9 @@ already published, the comment says that nothing has to run again.
 
 ## In detail
 
-Every step of the workflow. It has three jobs: `start` marks the issue, `agent` answers the
-question, and `finish` writes the answer on the issue.
+Every step of the workflow. It has four jobs: `start` marks the issue, `agent` answers the
+question, `finish` writes the answer on the issue, and `come-back` brings
+[explore back](explore.md#coming-back) if this was the last ticket to end.
 
 ![Every step of the research task](research-detailed.excalidraw.png)
 
@@ -87,4 +91,4 @@ question, and `finish` writes the answer on the issue.
 - **Tokens**: the agent gets none for GitHub. The app's token comments and closes. The workflow's own
   moves the labels, because GitHub starts no run for what it does.
 - **Time**: 10 minutes for `start`, 60 for `agent`, 45 of them for the agent itself at
-  most, and 10 for `finish`.
+  most, and 10 for each of the other two.

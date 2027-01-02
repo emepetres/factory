@@ -39,7 +39,11 @@ gets it like any other.
 
 ## What it triggers next
 
-Nothing. People try it, and then:
+If [explore](explore.md) opened the ticket, the last of its tickets to end brings explore
+back to the issue that it blocks, to sum them up. That happens once: changing the prototype later does not.
+It does not wait for people to try it.
+
+People try it, and then:
 
 1. To change it, they say on the issue what they think and add `factory:prototype` again.
 2. When it has answered the question, they write there what they decided. If the issue blocks
@@ -74,7 +78,8 @@ guide it.
 
 ## In detail
 
-Every step of the workflow, by its id. It is a single job.
+Every step of the workflow, by its id. They are a single job. Another one, `come-back`, brings
+[explore back](explore.md#coming-back) if this was the last ticket to end.
 
 ![Every step of the prototype task](prototype-detailed.excalidraw.png)
 
@@ -93,4 +98,4 @@ Every step of the workflow, by its id. It is a single job.
 - **Tokens**: the agent gets none for GitHub. The app's token pushes, opens the pull
   request and comments. The workflow's own moves the labels of the issue, because GitHub
   starts no run for what it does.
-- **Time**: 60 minutes for the job, 45 of them for the agent at most.
+- **Time**: 60 minutes for the job, 10 more for `come-back`, and 45 of them for the agent at most.
