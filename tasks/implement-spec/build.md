@@ -25,6 +25,13 @@ recommend. Where a person's comment says otherwise, the person wins. Where two
 findings disagree, the newest wins. Check them against the code, which may have
 changed since.
 
+If your ticket or the spec had a prototype, they also carry what people said about it, and
+its code is at `refs/factory/prototypes/<pull request>`
+(`git for-each-ref refs/factory/prototypes`). What people decided there is part of what is
+asked for. The code only shows what they saw: it took shortcuts, so write yours again under
+the rules below. Never merge or cherry-pick it, and bring nothing that only served the
+prototype, such as the variants they did not choose or the bar to switch between them.
+
 Load the `tdd` skill of the `mattpocock-skills` plugin, and follow it where possible.
 Nobody can answer questions during this run: choose the seams under test yourself, and
 decide anything else a skill tells you to ask or confirm.
@@ -41,6 +48,9 @@ Rules for the work:
   your ticket is not integrated if it fails.
 - Keep the change small where other tickets may touch the same lines: your work is
   merged with theirs.
+- Never edit `.github/workflows/`, even if your ticket asks for it: those changes are for a
+  person, and the workflow rejects all your work if it has one. Build the rest, and say in
+  the summary what has to change there.
 - When the change shows in the UI, save one before and one after screenshot as PNGs in
   /tmp/evidence/, taken with `agent-browser`: the pair that best proves the change. Take
   the before one before you change anything. Leave no other files there, however many

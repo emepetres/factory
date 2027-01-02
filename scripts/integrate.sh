@@ -15,8 +15,9 @@
 #
 # PROMPT is the file with the prompt for merges, and CI_PROMPT the one for those checks.
 # AGENT is the command that runs an agent, with the inputs of harness/run.sh in its
-# environment. CREDENTIAL is for it only: the check does not get it. MINUTES is how long
-# agents may take in all.
+# environment. CREDENTIAL is for it only: the check does not get it. MINUTES is how
+# long after it starts it may begin another merge or still have an agent at work. A last
+# check may take 20 more. The tickets that are left by then are taken out.
 #
 # What it leaves in DIRECTORY:
 #   found, tip       where the remote branch was, empty if nowhere, and where it is now
@@ -221,7 +222,8 @@ start_over() {
   fix_checks
   while read -r number commit; do
     [ -n "$number" ] || continue
-    if bring_in "$commit" "ticket #$number"; then
+    reason="There was no time left in the run to merge it."
+    if [ "$SECONDS" -lt $((MINUTES * 60)) ] && bring_in "$commit" "ticket #$number"; then
       [ ! -s "$work/resolution.md" ] || cp "$work/resolution.md" "$out/solved/$number.md"
     else
       printf '%s\n' "$reason" | tee "$out/failed/$number.md"

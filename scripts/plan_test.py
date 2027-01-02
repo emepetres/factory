@@ -82,7 +82,7 @@ class Next(unittest.TestCase):
             (1, "failed", []), (2, "blocked", [1]), (4, "blocked", [2]))
 
     def test_a_ticket_for_a_person_in_the_middle_waits_with_those_behind_it(self):
-        for label in ("ready-for-human", "needs-grilling", "needs-info"):
+        for label in ("ready-for-human", "needs-grilling", "needs-info", "prototype"):
             with self.subTest(label):
                 person = ticket(2, (1, "closed"), labels=["enhancement", label])
                 self.assert_build([ticket(1), ticket(2, 1, labels=[label]), ticket(3, 2)], [1])

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Marks the start of a run on a spec. If a person asked for it, the tickets that
 # failed lose `factory:blocked`, so that they are built again. Between waves the app
-# asks, and they stay out. Prints `resumed=true` if it was a person.
+# asks, and they stay out.
 #
 # Who asked is the last one who added the label, and not whoever started this run:
 # while a run waits, a newer one may replace it. The app cannot hide a person's
@@ -18,12 +18,11 @@ asked_by=$(gh api --paginate "repos/$GH_REPO/issues/$spec/events" --jq '.[]
 
 # The request comes off now, so adding it again during the run queues another.
 gh issue edit "$spec" --remove-label \
-  factory:implement-spec,ready-for-agent,needs-grilling,needs-info,ready-for-human,ready-to-close >&2
-bash "$here/mark.sh" "$spec" "$branch" in-progress >&2
+  factory:implement-spec,ready-for-agent,needs-grilling,needs-info,ready-for-human,ready-to-close
+bash "$here/mark.sh" "$spec" "$branch" in-progress
 
-[ "$asked_by" = User ] || { echo "resumed=false"; exit; }
+[ "$asked_by" = User ] || exit 0
 for ticket in $(bash "$here/spec.sh" "$GH_REPO" "$spec" | jq '.tickets[]
   | select(.state == "OPEN" and (.labels | index("factory:blocked"))) | .number'); do
-  gh issue edit "$ticket" --remove-label factory:blocked >&2
+  gh issue edit "$ticket" --remove-label factory:blocked
 done
-echo "resumed=true"

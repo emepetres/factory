@@ -12,10 +12,10 @@ from summary import harmless
 LENGTH = 10_000
 
 
-def quote(text):
+def quote(text, length=LENGTH):
     text = harmless(text).strip()
-    if len(text) > LENGTH:
-        text = text[:LENGTH] + " [...]"
+    if len(text) > length:
+        text = text[:length] + " [...]"
     return "\n".join(f"> {line}".rstrip() for line in re.split(r"\r\n?|\n", text))
 
 

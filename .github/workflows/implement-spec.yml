@@ -58,7 +58,6 @@ jobs:
       issues: write
       pull-requests: write
     outputs:
-      resumed: ${{ steps.start.outputs.resumed }}
       prepare: ${{ steps.state.outputs.prepare }}
       split: ${{ steps.state.outputs.split }}
     steps:
@@ -75,14 +74,13 @@ jobs:
           mkdir /tmp/factory
           gh api "repos/$FACTORY/tarball/$COMMIT" | tar xz -C /tmp/factory --strip-components=1
 
-      - id: start
-        name: Bring the repo's labels up to date and mark the start
+      - name: Bring the repo's labels up to date and mark the start
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           bash /tmp/factory/scripts/labels.sh "$GH_REPO"
-          bash /tmp/factory/scripts/start.sh "$SPEC" "$BRANCH" | tee -a "$GITHUB_OUTPUT"
+          bash /tmp/factory/scripts/start.sh "$SPEC" "$BRANCH"
 
       # Only while the spec has no notes and there is something to build.
       - id: state
@@ -290,6 +288,7 @@ jobs:
     permissions:
       contents: read
       issues: read
+      pull-requests: read
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -318,6 +317,22 @@ jobs:
           cat /tmp/spec.md /tmp/ticket.md /tmp/notes.md
           cp /tmp/factory/tasks/implement-spec/build.md /tmp/prompt.md
 
+      # As in the implement task, from the pull requests.
+      - name: Get the code of the prototypes of the ticket and of the spec
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for issue in "$TICKET" "$SPEC"; do
+            bash /tmp/factory/scripts/prototypes.sh "$GH_REPO" "$issue"
+          done | tee /tmp/prototypes.json
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          for number in $(jq .number /tmp/prototypes.json | sort -u); do
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              fetch "https://github.com/$GH_REPO.git" "refs/pull/$number/head:refs/factory/prototypes/$number"
+          done
+
       - if: hashFiles('.github/actions/setup/action.yml') != ''
         uses: ./.github/actions/setup
 
@@ -343,13 +358,14 @@ jobs:
           effort: medium
           credential: ${{ secrets.HARNESS_CREDENTIAL }}
 
-      - name: The agent left commits and a clean working tree
+      - name: The agent left commits, a clean working tree and the workflows as they were
         run: |
           fail() { echo "::error::$1"; exit 1; }
           git log --oneline "$BASE..HEAD"
           [ "$(git rev-list --count "$BASE..HEAD")" -gt 0 ] || fail "The agent committed nothing."
           git merge-base --is-ancestor "$BASE" HEAD ||
             fail "The agent rewrote commits that were already there."
+          git diff --quiet "$BASE" HEAD -- .github/workflows || fail "The agent edited workflow files."
           [ -z "$(git status --porcelain)" ] ||
             { git status --short; fail "The agent left uncommitted changes."; }
 
@@ -464,7 +480,8 @@ jobs:
       !cancelled() && (needs.plan.outputs.result == 'finish' ||
       (needs.collect.result == 'success' && needs.collect.outputs.built != '[]'))
     runs-on: ubuntu-24.04
-    # Agents may take 120 minutes in all: see MINUTES in integrate.sh.
+    # integrate.sh begins nothing after 120 minutes, and may need 20 more to end: see
+    # MINUTES there. The rest is for the other steps.
     timeout-minutes: 180
     permissions: &merge-permissions
       contents: read
@@ -606,7 +623,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
         run: |
-          bash /tmp/factory/scripts/publish-branch.sh "https://github.com/$GH_REPO.git" "$BRANCH" \
+          bash /tmp/factory/scripts/publish-branch.sh "https://github.com/$GH_REPO.git" "$BRANCH" "$DEFAULT_BRANCH" \
             /tmp/integration /tmp/tickets <<<"$WAVE" | tee -a "$GITHUB_OUTPUT"
 
       - name: Nobody moved the branch in the second try either
@@ -731,16 +748,26 @@ jobs:
           echo "number=$number" >> "$GITHUB_OUTPUT"
           GH_TOKEN=$LABELS_TOKEN gh pr edit "$number" --add-label factory:in-progress
 
-      # The very last step: the label starts the next wave, or the review.
+      # Their work is done. Failing here is not worth losing the run.
+      - name: Close the prototypes of the spec
+        if: needs.plan.outputs.result == 'finish'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          bash /tmp/factory/scripts/close-prototypes.sh "$SPEC" "$BRANCH" ||
+            echo "::warning::Could not close the prototypes of #$SPEC."
+
+      # The very last step: the label starts the next wave, or the review. If this job failed
+      # before and runs again, `report` left `factory:blocked`.
       - name: Start what comes next
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           LABELS_TOKEN: ${{ github.token }}
           PR: ${{ steps.pull-request.outputs.number }}
         run: |
-          GH_TOKEN=$LABELS_TOKEN gh issue edit "$SPEC" --remove-label factory:in-progress
+          GH_TOKEN=$LABELS_TOKEN gh issue edit "$SPEC" --remove-label factory:in-progress,factory:blocked
           if [ "$RESULT" = finish ]; then
-            GH_TOKEN=$LABELS_TOKEN gh pr edit "$PR" --remove-label factory:in-progress
+            GH_TOKEN=$LABELS_TOKEN gh pr edit "$PR" --remove-label factory:in-progress,factory:blocked
             gh pr edit "$PR" --add-label factory:review
           else
             gh issue edit "$SPEC" --add-label factory:implement-spec
@@ -750,7 +777,7 @@ jobs:
   # something failed, ran out of time or was cancelled. Cancelling does not stop a job
   # with `always()`, so this one must never start the next wave.
   report:
-    needs: [plan, build, collect, merge, merge-again, integrate]
+    needs: [start, plan, build, collect, merge, push, merge-again, push-again, integrate]
     if: >-
       always() && needs.integrate.result != 'success' &&
       !(needs.collect.result == 'success' && needs.collect.outputs.built == '[]')
@@ -768,6 +795,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash /tmp/factory/scripts/mark.sh "$SPEC" "$BRANCH" blocked
+
+      # Adding a label that is already there starts nothing.
+      - name: Take the request off if the run failed before doing it
+        if: always() && needs.start.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue edit "$SPEC" --remove-label factory:implement-spec
 
       - id: token
         name: Get the app's token
@@ -793,6 +827,7 @@ jobs:
           GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
           WORKFLOW_TOKEN: ${{ github.token }}
           WHY: ${{ needs.plan.outputs.why }}
+          INTEGRATED: ${{ needs.push-again.outputs.integrated || needs.push.outputs.integrated || '[]' }}
         run: |
           if [ -s /tmp/integration/stopped.md ]; then
             WHY=$(python3 /tmp/factory/scripts/quote.py < /tmp/integration/stopped.md)
@@ -806,6 +841,8 @@ jobs:
               | "- `\(.name)` \(if .conclusion == "failure" then "failed" else "was cancelled or ran out of time" end) at step `\(.step)`"') || true
             WHY=${WHY:-"- GitHub does not say where."}$'\n\n'"Edit or comment on the spec or its tickets to guide the next try."
           fi
+          open=$(bash /tmp/factory/scripts/still-open.sh "$SPEC" <<<"$INTEGRATED") || true
+          [ -z "$open" ] || WHY+=$'\n\n'$open
           gh issue comment "$SPEC" --body "$what
 
           $WHY

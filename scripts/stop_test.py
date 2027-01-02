@@ -1,5 +1,5 @@
 """Tests of what stops a spec and what resumes it: start.sh, built.sh, not-integrated.sh,
-jobs.sh, mark.sh and explain.py. A fake `gh` answers what GitHub would, and writes down what is asked."""
+still-open.sh, jobs.sh, mark.sh and explain.py. A fake `gh` answers what GitHub would, and writes down what is asked."""
 
 import json
 import os
@@ -216,6 +216,24 @@ class Jobs(Scripts):
             ("build #2", "cancelled", "Agent"), ("report", None, None)])
 
 
+class StillOpen(Scripts):
+    """Tickets that were integrated, when the run ended before closing them all."""
+
+    def say(self, integrated, *tickets):
+        return self.run_script("still-open.sh", "1", stdin=integrated, tickets=tickets).strip()
+
+    def test_it_names_those_that_a_person_has_to_close(self):
+        text = self.say("[2, 3, 4]", ticket(2), ticket(3, state="CLOSED"), ticket(4), ticket(5))
+        self.assertIn("close #2, #4:", text)
+
+    def test_it_says_nothing_if_there_is_none(self):
+        self.assertEqual(self.say("[3]", ticket(2), ticket(3, state="CLOSED")), "")
+
+    def test_if_github_does_not_answer_well_it_names_them_all(self):
+        elsewhere = {**ticket(9), "repository": {"nameWithOwner": "o/other"}}
+        self.assertIn("close #2, #3:", self.say("[2, 3]", elsewhere))
+
+
 class Explain(unittest.TestCase):
     def explain(self, *tickets):
         keys = ("number", "reason", "blocked_by")
@@ -235,6 +253,7 @@ class Explain(unittest.TestCase):
         self.assertTrue(blocked < text.index("- #4, blocked by #2, o/other#9\n") < cycle)
         self.assertTrue(cycle < text.index("- #5, blocked by #6\n") < text.index("- #6, blocked by #5\n"))
         self.assertIn("`agent/spec-1`", text[person:blocked])
+        self.assertIn("`prototype`", text[person:blocked])
 
     def test_it_leaves_out_the_reasons_that_no_ticket_has(self):
         text = self.explain((2, "failed", []))

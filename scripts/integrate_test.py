@@ -13,6 +13,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
 BASH = shutil.which("bash")  # On Windows, a bare "bash" may be another one.
 BRANCH = "agent/spec-1"
+WORKFLOW = ".github/workflows/x.yml"
 SOLVE = "echo both > same.txt; git add .; git commit -q --no-edit; "
 
 
@@ -44,10 +45,9 @@ class Repo(unittest.TestCase):
             ["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
     def clone(self, name):
-        self.git("clone", "--quiet", "--template=", "remote.git", name, cwd=self.root)
+        self.git("clone", "--quiet", "--config", "core.autocrlf=false", "--template=", "remote.git", name, cwd=self.root)
         where = self.root / name
-        for key, value in {"remote.origin.url": self.remote, "user.name": name, "user.email": f"{name}@example.com",
-                           "core.autocrlf": "false"}.items():
+        for key, value in {"remote.origin.url": self.remote, "user.name": name, "user.email": f"{name}@example.com"}.items():
             self.git("config", key, value, cwd=where)
         return where
 
@@ -57,6 +57,7 @@ class Repo(unittest.TestCase):
             self.git("switch", "--quiet", "--create", branch, start, cwd=where)
         elif self.git("branch", "--show-current", cwd=where) != branch:
             self.git("switch", "--quiet", branch, cwd=where)
+        (where / file).parent.mkdir(parents=True, exist_ok=True)
         (where / file).write_text(text, newline="\n")
         self.git("add", file, cwd=where)
         self.git("commit", "--quiet", "-m", f"Add {file}", cwd=where)
@@ -213,20 +214,26 @@ class Integrate(Repo):
         self.assertIn("check fails", self.out("failed/3.md"))
 
     def test_no_agent_touches_conflicts_in_workflows(self):
-        (self.person / ".github/workflows").mkdir(parents=True)
-        one = self.commit(self.person, "one", ".github/workflows/x.yml", "one\n", start="main")
-        (self.person / ".github/workflows").mkdir(parents=True, exist_ok=True)
-        self.git("switch", "--quiet", "main", cwd=self.person)
-        (self.person / ".github/workflows").mkdir(parents=True, exist_ok=True)
-        two = self.commit(self.person, "two", ".github/workflows/x.yml", "two\n", start="main")
+        one = self.commit(self.person, "one", WORKFLOW, "one\n", start="main")
+        two = self.commit(self.person, "two", WORKFLOW, "two\n", start="main")
         self.assertEqual(self.integrate((2, one), (3, two)).returncode, 0)
         self.assertEqual(self.agents(), 0)
-        self.assertIn(".github/workflows/x.yml", self.out("failed/3.md"))
+        self.assertIn(WORKFLOW, self.out("failed/3.md"))
 
     def test_without_time_no_agent_starts(self):
         self.assertEqual(self.integrate(*self.conflict(), MINUTES="1").returncode, 0)
         self.assertEqual(self.agents(), 0)
         self.assertIn("no time left", self.out("failed/3.md"))
+
+    def test_when_the_time_is_over_the_tickets_left_are_taken_out_and_the_rest_is_handed_over(self):
+        self.commit(self.person, BRANCH, "ours.txt", start="main")
+        one = self.commit(self.person, "one", "one.txt", start="main")
+        self.commit(self.person, "main", "news.txt")
+        result = self.integrate((2, one), MINUTES="0")
+        self.assertEqual(result.returncode, 0, result.output)
+        self.assertEqual(self.files(), {"start.txt", "ours.txt", "news.txt"})
+        self.assertIn("no time left", self.out("failed/2.md"))
+        self.assertIsNotNone(self.out("tip"))
 
     def test_if_the_default_branch_cannot_be_brought_in_nothing_is_integrated(self):
         self.commit(self.person, BRANCH, "same.txt", "ours\n", start="main")
@@ -334,18 +341,18 @@ class MergeAhead(Repo):
 class Publish(Repo):
     """What the job with the token does with the result, in a clone of its own."""
 
-    def publish(self, *tickets):
+    def publish(self, *tickets, refused=False):
         publisher = self.clone(f"publisher{len(list(self.root.glob('publisher*')))}")
         for number, commit in tickets:
             result = self.root / "tickets" / str(number) / "result.json"
             result.parent.mkdir(parents=True, exist_ok=True)
             result.write_text(json.dumps({"commit": commit}))
         result = self.script(
-            "publish-branch.sh", self.remote, BRANCH, (self.root / "out").as_posix(),
+            "publish-branch.sh", self.remote, BRANCH, "main", (self.root / "out").as_posix(),
             (self.root / "tickets").as_posix(), cwd=publisher, GH_TOKEN="secret",
             stdin=json.dumps([number for number, _ in tickets]))
-        self.assertEqual(result.returncode, 0, result.output)
-        return dict(line.split("=", 1) for line in result.stdout.decode().split())
+        self.assertEqual(result.returncode, int(refused), result.output)
+        return result.output if refused else dict(line.split("=", 1) for line in result.stdout.decode().split())
 
     def remote_file(self, file):
         self.git("fetch", "--quiet", "origin", cwd=self.person)
@@ -356,6 +363,29 @@ class Publish(Repo):
         self.integrate(*tickets)
         self.assertEqual(self.publish(*tickets), {"integrated": "[2]"})
         self.assertEqual(self.remote_file("same.txt"), "one")
+
+    def test_a_result_that_changes_workflows_is_not_pushed(self):
+        tip = self.commit(self.person, BRANCH, "ours.txt", start="main")
+        one = self.commit(self.person, "one", WORKFLOW, start="main")
+        self.integrate((2, one))
+        self.assertIn("workflow files", self.publish((2, one), refused=True))
+        self.assertEqual(self.remote_tip(), tip)
+
+    def test_nor_if_it_is_the_first_wave(self):
+        one = self.commit(self.person, "one", WORKFLOW, start="main")
+        self.integrate((2, one))
+        self.assertIn("workflow files", self.publish((2, one), refused=True))
+        self.assertEqual(self.remote_tip(), "")
+
+    def test_people_may_change_workflows_on_both_branches_at_any_time(self):
+        self.commit(self.person, "main", WORKFLOW, "a\nb\nc\nd\ne\n")
+        self.commit(self.person, BRANCH, WORKFLOW, "ours\nb\nc\nd\ne\n", start="main")
+        one = self.commit(self.person, "one", "one.txt", start=BRANCH)
+        self.commit(self.person, "main", WORKFLOW, "a\nb\nc\nd\ntheirs\n")
+        self.integrate((2, one))
+        self.commit(self.person, "main", WORKFLOW, "later\n")
+        self.assertEqual(self.publish((2, one)), {"integrated": "[2]"})
+        self.assertEqual(self.remote_file(WORKFLOW), "ours\nb\nc\nd\ntheirs")
 
     def test_a_first_wave_that_integrates_nothing_creates_no_branch(self):
         one = self.commit(self.person, "one", "one.txt", start="main")

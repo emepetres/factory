@@ -37,7 +37,7 @@ import json
 import sys
 
 FAILED = {"factory:blocked"}
-PERSON = {"ready-for-human", "needs-grilling", "needs-info"}
+PERSON = {"ready-for-human", "needs-grilling", "needs-info", "prototype"}
 
 
 def find_cycles(blockers):

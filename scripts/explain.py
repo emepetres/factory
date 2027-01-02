@@ -11,7 +11,8 @@ REASONS = {
     "failed": ("Failed", "The last comment on each one says where. Edit it, or comment on it, to guide the next try."),
     "person": ("For a person", "Do it on the branch `{branch}`, and close it. If that branch does not exist, "
                "create it from the default one. If an agent can build it after all, take off its label "
-               "`ready-for-human`, `needs-grilling` or `needs-info`."),
+               "`ready-for-human`, `needs-grilling` or `needs-info`. One with `prototype` asks a question: write "
+               "there what you decided and close it. If it is also something to build, take off the label instead."),
     "blocked": ("Blocked by another", "They are built once what blocks them is closed."),
     "cycle": ("Blocked by each other", "None can go first: take off one of those relationships."),
 }

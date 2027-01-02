@@ -24,11 +24,10 @@ CI_START, CI_END = "<!-- factory:ci -->", "<!-- /factory:ci -->"
 def fold(ticket, comment):
     # People can edit the comment, so it is made harmless again. In a quote, whatever
     # it leaves open, such as a block of code, ends with it.
-    lines = re.split(r"\r\n?|\n", harmless(comment["body"].partition(MARK)[2]).strip())
     title = harmless(html.escape(ticket["title"], quote=False))
     return "\n".join([
         f"<details><summary>#{ticket['number']}: {title}</summary>", "",
-        *(f"> {line}".rstrip() for line in lines), "", "</details>", ""])
+        quote(comment["body"].partition(MARK)[2], LIMIT), "", "</details>", ""])
 
 
 def name_of(check):

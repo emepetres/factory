@@ -22,6 +22,7 @@ Two of its steps change here:
     in the texts, refer to other tickets by their title, never as `#1`.
   - `body` is Markdown with the sections "What to build" and "Acceptance criteria" of the
     skill's issue template. The workflow adds the parent and the blockers.
+  - The titles and the bodies are published as they are: no @mentions.
   - `label` is `ready-for-agent`, or `ready-for-human` if a person has to do it: the
     factory never edits `.github/workflows/`, so whatever needs a change there goes in a
     ticket of its own for a person. So does what an agent cannot do for lack of access.

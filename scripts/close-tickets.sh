@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Publishes on each ticket that a wave integrated the summary of what was built, closes
-# it and deletes its branch. One that cannot be closed would be built again, so the
+# Publishes on each ticket that a wave integrated the summary of what was built, closes it
+# and the pull requests of its prototypes, and deletes its branch. One that cannot be closed would be built again, so the
 # script then fails and names it. Running it again repeats nothing.
 # DIRECTORY has one directory for each ticket, named by its number, with result.json
 # and summary.md. The standard input has the number of each ticket, one in each line.
@@ -19,18 +19,13 @@ attempt() {
   return 1
 }
 
-# publish NUMBER COMMIT FILE: one comment for each ticket. If it was built again, the
-# new summary takes the place of the old one.
+# publish NUMBER COMMIT FILE: one comment for each build. The old ones stay, because people
+# may have edited them.
 publish() {
-  local old id
+  local old
   old=$(bash "$here/summaries.sh" "$1") || return 1
   [[ $old != *"$2"* ]] || return 0
-  if [ -n "$old" ]; then
-    id=$(jq .id <<<"$old")
-    gh api --silent -X PATCH "repos/$GH_REPO/issues/comments/$id" -F body=@"$3"
-  else
-    gh api --silent "repos/$GH_REPO/issues/$1/comments" -F body=@"$3"
-  fi
+  gh api --silent "repos/$GH_REPO/issues/$1/comments" -F body=@"$3"
 }
 
 still_open=
@@ -44,9 +39,17 @@ while read -r number; do
   attempt publish "$number" "$commit" "$comment" ||
     echo "::warning::Could not publish the summary of #$number. It is in the artifacts of this run."
   attempt gh issue close "$number" || { still_open+=" #$number"; continue; }
+  bash "$here/close-prototypes.sh" "$number" "$branch" ||
+    echo "::warning::Could not close the prototypes of #$number."
   ticket_branch=$(jq -r .branch "$result")
-  gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$ticket_branch" < /dev/null ||
-    echo "::warning::Could not delete $ticket_branch."
+  if ! tip=$(gh api "repos/$GH_REPO/git/ref/heads/$ticket_branch" --jq .object.sha < /dev/null); then
+    echo "::warning::Could not find $ticket_branch."
+  elif [ "$tip" != "$commit" ]; then
+    echo "::warning::$ticket_branch is kept: someone moved it after it was built."
+  else
+    gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$ticket_branch" < /dev/null ||
+      echo "::warning::Could not delete $ticket_branch."
+  fi
 done
 
 [ -z "$still_open" ] || {
