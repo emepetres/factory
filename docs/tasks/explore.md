@@ -1,7 +1,8 @@
 # Explore
 
 Finds out what each issue really needs before anyone builds it. It never starts a
-build: a person does, after reading what it found.
+build: a person does, after reading what it found. It may start a prototype, to help that
+person decide.
 
 ![Flow of the explore task](explore.excalidraw.png)
 
@@ -38,7 +39,17 @@ reopen the issue: the factory will not close it as a duplicate again.
 
 ## What it triggers next
 
-Nothing. [Implement](implement.md) runs when a person adds `factory:implement`.
+[Implement](implement.md) only runs when a person adds `factory:implement`.
+
+[Prototype](prototype.md) may run without one. When a question is answered sooner by trying
+something, the issue gets `needs-grilling`, and explore opens another issue with the
+question, which blocks it. The brakes:
+
+- One prototype for each issue, ever: exploring it again opens no other, and the issue of a
+  prototype gets none.
+- Three in each run start on their own.
+- Only if the author of the explored issue has write access. Otherwise nobody has approved
+  that text, so the prototype waits for a person to add `factory:prototype`.
 
 ## Runs at the same time
 
@@ -76,7 +87,11 @@ Every step of the workflow, by its id. It has three jobs: `start` takes the batc
   has to point at an open issue; if that one is in the batch, it has to be older and
   not a duplicate itself. An issue that a person reopened cannot be a duplicate. If
   anything is wrong, nothing is published.
-- **Tokens**: the app's token comments and closes. The workflow's own moves the labels,
+- **Prototypes**: `publish` opens their issues, labelled `prototype`, and links them as
+  blockers and not as sub-issues, which are the tickets of a spec. Then it adds
+  `factory:prototype`.
+- **Tokens**: the app's token comments, closes, opens the issues of the prototypes and
+  starts them. The workflow's own moves the labels,
   because GitHub starts no run for what it does.
 - **Failures of `finish`**: if `token` or `download` fails, nothing is published and it
   goes to `report` too. That one then comments with the workflow's own token if there

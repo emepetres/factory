@@ -14,6 +14,8 @@ except where a person's comment says otherwise.
 
 - The issue, with the comments of people with write access and the findings of the
   explore task. Other comments are ignored.
+- Its prototypes, if it had any: what people said about them, and their code. It builds
+  what they decided, and writes the code again. See [Prototype](prototype.md).
 - The code on the default branch.
 
 ## What it leaves
@@ -23,6 +25,7 @@ except where a person's comment says otherwise.
   says what was built, what was left out and what the agent decided, with
   screenshots from before and after when the change shows in the UI.
 - A comment on the issue with a link to the pull request.
+- The pull requests of its prototypes closed, with a link to the new one.
 
 No pull request opens unless the repo's check command passes.
 
@@ -59,6 +62,9 @@ Every step of the workflow, by its id. It is a single job.
   the pull request and comments. Its label starts the review, because GitHub starts no
   run for what the workflow's own token does. That one moves the labels of the issue,
   so that they start nothing.
+- **Prototypes**: `prototypes` fetches their code from the pull requests, which keep it when
+  the branch is gone, to `refs/factory/prototypes/`. `close-prototypes` runs after the pull
+  request is open, so a failed build leaves them open for the retry.
 - **Time**: 60 minutes for the job, 45 of them for the agent at most.
 - **Commits of a failed run**: `patches` and `upload-patches` keep them whichever step
   fails after `branch`. If `pull-request` is the one that fails, they are also on the

@@ -9,6 +9,13 @@ answer their open questions as they recommend. Where a person's comment says
 otherwise, the person wins. Where two findings disagree, the newest wins. Check
 them against the code, which may have changed since.
 
+If it had a prototype, the ticket also carries what people said about it, and its code is
+at `refs/factory/prototypes/<pull request>` (`git for-each-ref refs/factory/prototypes`).
+What people decided there is part of the ticket. The code only shows what they saw: it
+took shortcuts, so write yours again under the rules below. Never merge or cherry-pick
+it, and bring nothing that only served the prototype, such as the variants they did not
+choose or the bar to switch between them.
+
 Read CODING_STANDARDS.md if the repository has one.
 
 Load the `tdd` skill of the `mattpocock-skills` plugin, and follow it where

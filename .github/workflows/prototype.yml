@@ -1,0 +1,270 @@
+# The prototype task: from an issue labelled `factory:prototype` to a draft pull request
+# with something to try, labelled `prototype` and never merged, and a comment on the
+# issue. If the issue has one open already, it changes that one. factory.yml calls it.
+# Its prompt is tasks/prototype.md.
+#
+# It does not run the repo's check: throwaway code has no reason to pass it.
+name: Prototype
+
+on:
+  workflow_call:
+    secrets:
+      HARNESS_CREDENTIAL:
+        required: true
+      FACTORY_APP_KEY:
+        required: true
+      FACTORY_IMAGES_TOKEN:
+        description: Without it, texts name their screenshots instead of showing them.
+        required: false
+
+# Labels move with the workflow's own token, because GitHub starts no run for what
+# it does: with the app's, each one would leave a skipped run in the repo's list.
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  prototype:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    concurrency:
+      group: prototype-issue-${{ github.event.issue.number }}
+    env:
+      GH_REPO: ${{ github.repository }}
+      ISSUE: ${{ github.event.issue.number }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    # Every step has an id: the report names the one that failed.
+    steps:
+      - id: factory
+        name: Get the factory's files, from the commit of this workflow
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY: ${{ job.workflow_repository }}
+          COMMIT: ${{ job.workflow_sha }}
+        run: |
+          mkdir /tmp/factory
+          gh api "repos/$FACTORY/tarball/$COMMIT" | tar xz -C /tmp/factory --strip-components=1
+
+      # The request comes off now, so adding it again during the run queues another.
+      # `prototype` on the issue is how the other tasks know that it has one.
+      - id: start
+        name: Bring the repo's labels up to date and mark the start
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash /tmp/factory/scripts/labels.sh "$GH_REPO"
+          gh issue edit "$ISSUE" --add-label factory:in-progress,prototype \
+            --remove-label factory:prototype,factory:blocked
+
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: branch
+        name: Open the branch, or the one of the prototype there is
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config user.name "carnero-factory[bot]"
+          git config user.email "375307605+carnero-factory[bot]@users.noreply.github.com"
+          git remote set-head origin "$DEFAULT_BRANCH"
+          bash /tmp/factory/scripts/prototypes.sh "$GH_REPO" "$ISSUE" |
+            jq -c --argjson issue "$ISSUE" 'select(.issue == $issue and .state == "OPEN")' > /tmp/existing.json
+          if [ -s /tmp/existing.json ]; then
+            branch=$(jq -r .branch /tmp/existing.json)
+            git switch "$branch"
+            {
+              echo "pull-request=$(jq -r .number /tmp/existing.json)"
+              echo "remote=$(git rev-parse HEAD)"
+            } >> "$GITHUB_OUTPUT"
+          else
+            branch=agent/prototype-$ISSUE-$GITHUB_RUN_ID
+            git switch --create "$branch"
+          fi
+          {
+            echo "branch=$branch"
+            echo "base=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+      - id: ticket
+        name: Write the conversation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.branch.outputs.pull-request }}
+        run: |
+          bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$ISSUE" > /tmp/issue.md
+          cat /tmp/issue.md
+          if [ -n "$PR" ]; then
+            bash /tmp/factory/scripts/pull-request.sh "$GH_REPO" "$PR"
+            mv /tmp/factory/scripts/comments.md /tmp/comments.md
+            cat /tmp/comments.md
+          fi
+
+      - id: setup
+        if: hashFiles('.github/actions/setup/action.yml') != ''
+        uses: ./.github/actions/setup
+
+      # Not cached: `issues` runs cannot save caches, and Chrome downloads in 2 seconds.
+      - id: browser
+        name: Install agent-browser
+        run: |
+          npm install --global --silent agent-browser@0.45.1
+          agent-browser install
+
+      - id: agent
+        uses: emepetres/factory/harness@main
+        timeout-minutes: 45
+        with:
+          prompt-file: /tmp/factory/tasks/prototype.md
+          model: large
+          effort: medium
+          credential: ${{ secrets.HARNESS_CREDENTIAL }}
+
+      # A prototype that exists may get an answer and no commits.
+      - id: result
+        name: The agent left a prototype and what to say about it
+        env:
+          BASE: ${{ steps.branch.outputs.base }}
+          PR: ${{ steps.branch.outputs.pull-request }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          git log --oneline "$BASE..HEAD"
+          [ -s /tmp/prototype.md ] || fail "The agent wrote nothing for the issue."
+          [ -n "$PR" ] || [ "$(git rev-list --count "$BASE..HEAD")" -gt 0 ] || fail "The agent committed nothing."
+          git merge-base --is-ancestor "$BASE" HEAD || fail "The agent rewrote commits that were already there."
+          git diff --quiet "$BASE" HEAD -- .github/workflows || fail "The agent edited workflow files."
+          [ -z "$(git status --porcelain)" ] ||
+            { git status --short; fail "The agent left uncommitted changes."; }
+
+      - id: evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence
+          path: /tmp/evidence/
+          if-no-files-found: ignore
+
+      # Created after the agent: it lasts one hour, and the agent must not see it.
+      - id: token
+        if: always()
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+
+      # The lease only accepts the push if the branch is still where the run found it, or
+      # does not exist if it is new. `result` proved that the commits are on top of it.
+      - id: push
+        name: Push the branch
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          BRANCH: ${{ steps.branch.outputs.branch }}
+          REMOTE_COMMIT: ${{ steps.branch.outputs.remote }}
+        # No hooks: they are code the agent may have written, and the token is here.
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c core.hooksPath=/dev/null \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            push --force-with-lease="refs/heads/$BRANCH:$REMOTE_COMMIT" \
+            "https://github.com/$GH_REPO.git" "HEAD:refs/heads/$BRANCH"
+
+      # A step of its own, so that no other gets this token. If it fails, the text
+      # goes out without images: they are not worth losing the run.
+      - id: images
+        name: Upload the screenshots that the text shows
+        env:
+          IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
+        run: |
+          bash /tmp/factory/scripts/upload-images.sh /tmp/prototype.md ||
+            echo "::warning::The screenshots were not uploaded."
+
+      # No word that closes the issue: merging is not how this ends. The conversation is
+      # on the issue, so the text here only leads there.
+      - id: pull-request
+        name: Open the draft pull request
+        if: steps.branch.outputs.pull-request == ''
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TITLE: ${{ github.event.issue.title }}
+          ASSIGNEE: ${{ github.event.sender.type == 'User' && github.event.sender.login || '' }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          BRANCH: ${{ steps.branch.outputs.branch }}
+        run: |
+          {
+            printf '**Do not merge this: it is a prototype.** It is throwaway code to answer a question, without tests, so its checks may fail.\n\n'
+            printf 'What it shows, how to run it and the conversation about it are in #%s.\n\n---\n\n' "$ISSUE"
+            printf 'Built by [this run](%s).\n' "$RUN_URL"
+          } > /tmp/pr-body.md
+          url=$(gh pr create --draft --base "$BASE_BRANCH" --head "$BRANCH" \
+            --title "Prototype: ${TITLE#Prototype: }" --body-file /tmp/pr-body.md --label prototype \
+            ${ASSIGNEE:+--assignee "$ASSIGNEE"})
+          echo "number=${url##*/}" >> "$GITHUB_OUTPUT"
+
+      # If the issue blocks others, it only exists for the prototype: closing it is what
+      # says that the question is answered.
+      - id: publish
+        name: Tell the issue
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PR: ${{ steps.branch.outputs.pull-request || steps.pull-request.outputs.number }}
+          EVIDENCE_URL: ${{ steps.evidence.outputs.artifact-url }}
+        run: |
+          blocked=$(gh api --paginate "repos/$GH_REPO/issues/$ISSUE/dependencies/blocking" \
+            --jq '.[] | select(.state == "open") | .html_url')
+          {
+            printf '<!-- factory:prototype -->\n'
+            cat /tmp/prototype.md
+            printf '\n\n---\n\n'
+            printf "The code is in #%s, to check out with \`gh pr checkout %s\`. If this repo deploys previews, the link is there.\n\n" "$PR" "$PR"
+            printf -- "- **To change it**, say here what you think, then add \`factory:prototype\` again. To start from scratch, close #%s first.\n" "$PR"
+            if [ -n "$blocked" ]; then
+              printf -- "- **When it has answered the question**, write here what you decided and close this issue. Then add \`factory:implement\` to what it blocks: %s.\n\n" \
+                "$(paste -sd' ' <<<"$blocked")"
+            else
+              printf -- "- **When it has answered the question**, write here what you decided, then add \`factory:implement\` to build it properly.\n\n"
+            fi
+            [ -z "$EVIDENCE_URL" ] || printf '[Download the screenshots and demos](%s). ' "$EVIDENCE_URL"
+            printf 'Built by [this run](%s).\n' "$RUN_URL"
+          } > /tmp/comment.md
+          gh issue comment "$ISSUE" --body-file /tmp/comment.md
+
+      - id: patches
+        name: Keep the commits of a failed run
+        if: ${{ !success() && steps.branch.outcome == 'success' }}
+        env:
+          BASE: ${{ steps.branch.outputs.base }}
+        run: git format-patch --output-directory /tmp/commits "$BASE..HEAD"
+      - id: upload-patches
+        if: ${{ !success() && steps.patches.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: commits
+          path: /tmp/commits/
+          if-no-files-found: ignore
+
+      - id: report
+        name: Report on the issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
+          LABELS_TOKEN: ${{ github.token }}
+          STATUS: ${{ job.status }}
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          if [ "$STATUS" = success ]; then
+            GH_TOKEN=$LABELS_TOKEN gh issue edit "$ISSUE" --remove-label factory:in-progress
+            exit
+          fi
+          failed=$(jq -r 'map_values(select(.outcome == "failure")) | keys_unsorted[0] // empty' <<<"$STEPS")
+          if [ -n "$failed" ]; then what="failed at step \`$failed\`"; else what="was cancelled"; fi
+          GH_TOKEN=$LABELS_TOKEN gh issue edit "$ISSUE" --remove-label factory:in-progress --add-label factory:blocked
+          gh issue comment "$ISSUE" --body "[The prototype run]($RUN_URL) $what. Any commits it made are in its \`commits\` artifact.
+
+          To retry, add \`factory:prototype\` again. Comment here first to guide it."

@@ -11,6 +11,7 @@ repo=${1:?usage: labels.sh OWNER/REPO}
 label() { gh label create "$1" -R "$repo" --force --color "$2" --description "$3"; }
 
 label factory:explore 1D76DB "Ask the software factory to explore this issue before anyone builds it"
+label factory:prototype D4C5F9 "Ask the software factory for a prototype of this issue, or to change the one it has"
 label factory:implement 5319E7 "Ask the software factory to build this issue"
 label factory:review 0E8A16 "Ask the software factory to review this pull request"
 label factory:in-progress FBCA04 "The software factory is working on this now"
@@ -30,3 +31,7 @@ outcome needs-grilling D93F0B "Someone has to make decisions before this is buil
 outcome needs-info FBCA04 "Waiting for information that only someone else has"
 outcome ready-for-human 0E8A16 "Clear, but a person has to do it"
 outcome ready-to-close CFD3D7 "Already done, or its claims do not hold: close it if you agree"
+
+# Not an outcome, but it may be the team's too. On a pull request, and on the issue
+# that it answers.
+outcome prototype D4C5F9 "Throwaway code to answer a question: never merge it"

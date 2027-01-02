@@ -22,7 +22,8 @@ included, whoever opened it. It leaves out:
 
 - those without conflicts, even if they are behind their base;
 - those from forks, and those of other bots, which update their own;
-- those with `factory:blocked` or `factory:in-progress`.
+- those with `factory:blocked` or `factory:in-progress`;
+- [prototypes](prototype.md), which are never merged.
 
 ## What it reads
 
