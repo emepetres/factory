@@ -1,7 +1,7 @@
 # The explore task: from the issues labelled `factory:explore` to what was found
 # out about each, on the issue, and a label that says what it needs next. It never
-# starts a build: a person does, with `factory:implement`. factory.yml calls it.
-# Its prompt is tasks/explore.md.
+# starts a build: a person does, with `factory:implement`. It does start prototypes,
+# in issues of their own. factory.yml calls it. Its prompt is tasks/explore.md.
 #
 # A run takes every issue with the label, whichever one started it, because
 # duplicates only show when issues are read together.
@@ -104,15 +104,20 @@ jobs:
           for n in $(jq '.[]' <<<"$BATCH"); do
             printf '\n<!-- Issue #%s starts here -->\n' "$n"
             ! jq -e --argjson n "$n" 'index($n)' <<<"$REOPENED" > /dev/null || printf 'Keep open.\n'
-            bash /tmp/ticket.sh "$GH_REPO/issues/$n"
+            bash /tmp/ticket.sh "$GH_REPO/issues/$n" > /tmp/ticket.md
+            prototyped=$(gh api "repos/$GH_REPO/issues/$n" --jq 'any(.labels[]; .name == "prototype")')
+            if [ "$prototyped" = true ] || grep -q '^# Prototype for this issue: ' /tmp/ticket.md; then
+              printf 'Has a prototype.\n'
+            fi
+            cat /tmp/ticket.md
           done > /tmp/batch.md
           cat /tmp/batch.md
           gh issue list --state open --limit 500 --json number,title,body,labels |
             jq --argjson batch "$BATCH" '
               map(select(.number | IN($batch[]) | not) | .labels |= map(.name))' > /tmp/open-issues.json
           gh pr list --state open --limit 200 \
-            --json number,title,body,isDraft,headRefName,closingIssuesReferences |
-            jq 'map(.closes = [.closingIssuesReferences[].url] | del(.closingIssuesReferences))' > /tmp/open-pull-requests.json
+            --json number,title,body,isDraft,labels,headRefName,closingIssuesReferences |
+            jq 'map(.labels |= map(.name) | .closes = [.closingIssuesReferences[].url] | del(.closingIssuesReferences))' > /tmp/open-pull-requests.json
           gh api repos/emepetres/factory/contents/tasks/explore.md \
             -H 'Accept: application/vnd.github.raw' > /tmp/prompt.md
 
@@ -198,7 +203,10 @@ jobs:
               and (.comment | type == "string" and test("\\S"))
               and (if has("duplicate_of") then (.duplicate_of | type == "number") and (has("outcome") | not)
                 else .outcome | IN("ready-for-agent", "needs-grilling", "needs-info", "ready-for-human", "ready-to-close")
-                end)))' "$plan" ||
+                end)
+              and (if has("prototype") then .outcome == "needs-grilling"
+                  and (.prototype | type == "object" and all(.title, .body; type == "string" and test("\\S")))
+                else true end)))' "$plan" ||
             { echo "::error::plan.json is malformed."; exit 1; }
 
           problems=$(jq -r --argjson batch "$BATCH" --argjson reopened "$REOPENED" '
@@ -259,8 +267,42 @@ jobs:
             [ "$state" != open ] || [ -n "$asked" ]
           }
 
+          # Opens an issue for the prototype that the plan asks for, and leaves its
+          # number in `prototype`. It is no sub-issue: those are the tickets of a spec.
+          # Its run starts on its own for the first three, if somebody with write
+          # association wrote the issue: nobody has approved the text of the others.
+          started=0
+          open_prototype() {
+            local issue id has
+            prototype="" waiting=""
+            has=$(gh api "repos/$GH_REPO/issues/$1" --jq 'any(.labels[]; .name == "prototype")') || exit 1
+            has+=$(gh api --paginate "repos/$GH_REPO/issues/$1/dependencies/blocked_by" \
+              --jq '.[] | select(any(.labels[]; .name == "prototype")) | "true"') || exit 1
+            [[ $has != *true* ]] || { echo "::notice::#$1 already has a prototype."; return; }
+
+            {
+              entry "$1" .prototype.body
+              printf '\n\n---\n\nThis prototype is for #%s. Opened by [this run](%s).\n' "$1" "$RUN_URL"
+            } > /tmp/prototype.md
+            issue=$(gh api "repos/$GH_REPO/issues" -f title="$(entry "$1" .prototype.title)" \
+              -F body=@/tmp/prototype.md --jq '"\(.number) \(.id)"') || exit 1
+            prototype=${issue% *} id=${issue#* }
+            gh api "repos/$GH_REPO/issues/$1/dependencies/blocked_by" -F issue_id="$id" --silent
+            GH_TOKEN=$LABELS_TOKEN gh issue edit "$prototype" --add-label prototype
+            if [ "$started" -lt 3 ] && gh api "repos/$GH_REPO/issues/$1" \
+              --jq .author_association | grep -qxE 'OWNER|MEMBER|COLLABORATOR'; then
+              # The app's token, so that it starts the run.
+              gh issue edit "$prototype" --add-label factory:prototype
+              started=$((started + 1))
+            else
+              waiting=true
+            fi
+          }
+
           for n in $(jq '.[] | select(has("duplicate_of") | not) | .number' "$plan"); do
             outcome=$(entry "$n" .outcome)
+            prototype="" waiting=""
+            if [ "$(entry "$n" 'has("prototype")')" = true ] && ! settled "$n"; then open_prototype "$n"; fi
             case $outcome in
               ready-for-agent) next="If you approve, $build." ;;
               needs-grilling) next="Settle the questions and write the answers here. Then $build." ;;
@@ -268,6 +310,10 @@ jobs:
               ready-for-human) next="A person has to do this one." ;;
               ready-to-close) next="Close it if you agree." ;;
             esac
+            if [ -n "$prototype" ]; then
+              next="Try the prototype in #$prototype before you decide: a comment there will say when it is ready. Write there what you decide and close it. Then $build."
+              [ -z "$waiting" ] || next="A prototype would help to decide. If you agree, add \`factory:prototype\` to #$prototype. Write there what you decide and close it. Then $build."
+            fi
             entry "$n" .comment > /tmp/findings.md
             bash /tmp/upload-images.sh /tmp/findings.md || echo "::warning::The screenshots of #$n were not uploaded."
             {

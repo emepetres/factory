@@ -24,6 +24,7 @@ on:
 permissions:
   contents: read
   issues: write
+  pull-requests: read
 
 jobs:
   implement:
@@ -67,6 +68,23 @@ jobs:
           cat /tmp/issue.md
           gh api repos/emepetres/factory/contents/tasks/implement.md \
             -H 'Accept: application/vnd.github.raw' > /tmp/prompt.md
+
+      # From the pull request, which keeps its commits when its branch is deleted.
+      - id: prototypes
+        name: Get the code of its prototypes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/emepetres/factory/contents/scripts/prototypes.sh \
+            -H 'Accept: application/vnd.github.raw' > /tmp/prototypes.sh
+          bash /tmp/prototypes.sh "$GH_REPO" "$ISSUE" | tee /tmp/prototypes.json
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          for number in $(jq .number /tmp/prototypes.json); do
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              fetch "https://github.com/$GH_REPO.git" "refs/pull/$number/head:refs/factory/prototypes/$number"
+          done
 
       - id: setup
         if: hashFiles('.github/actions/setup/action.yml') != ''
@@ -175,6 +193,18 @@ jobs:
             --title "$TITLE" --body-file /tmp/pr-body.md --label factory:review \
             ${ASSIGNEE:+--assignee "$ASSIGNEE"})
           echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      # Their work is done. Failing here is not worth losing the run.
+      - id: close-prototypes
+        name: Close the pull requests of its prototypes
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PR_URL: ${{ steps.pull-request.outputs.url }}
+        run: |
+          for number in $(jq 'select(.state == "OPEN") | .number' /tmp/prototypes.json); do
+            gh pr close "$number" --comment "This prototype has done its job: $PR_URL builds it properly." ||
+              echo "::warning::Could not close #$number."
+          done
 
       - id: patches
         name: Keep the commits of a failed run

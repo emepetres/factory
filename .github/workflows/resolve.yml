@@ -40,7 +40,8 @@ jobs:
 
       # Git itself says which ones have conflicts: GitHub works it out in the
       # background, and often answers that it does not know yet. Not from forks, whose
-      # code nobody here wrote, nor from other bots, which update their own.
+      # code nobody here wrote, nor from other bots, which update their own. Nor
+      # prototypes, which are never merged.
       - id: find
         name: Bring the repo's labels up to date and find the pull requests with conflicts
         shell: bash
@@ -55,7 +56,7 @@ jobs:
             --json number,author,isCrossRepository,labels,headRefName,baseRefName --jq '.[]
               | select(.isCrossRepository | not)
               | select((.author.is_bot | not) or .author.login == "app/carnero-factory")
-              | select(any(.labels[].name; IN("factory:blocked", "factory:in-progress")) | not)
+              | select(any(.labels[].name; IN("factory:blocked", "factory:in-progress", "prototype")) | not)
               | {number, head: .headRefName, base: .baseRefName}' > /tmp/candidates.jsonl
 
           while read -r candidate; do

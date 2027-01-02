@@ -10,6 +10,7 @@ pull requests, on GitHub Actions. Under construction.
 | Task | Starts with | What it leaves |
 |---|---|---|
 | [Explore](docs/tasks/explore.md) | `factory:explore` on an issue | What the issue really needs, and a label that says what comes next |
+| [Prototype](docs/tasks/prototype.md) | `factory:prototype` on an issue | A draft pull request to try and never merge, and what to decide |
 | [Implement](docs/tasks/implement.md) | `factory:implement` on an issue | A draft pull request, which starts the review |
 | [Implement-spec](docs/tasks/implement-spec.md) | `factory:implement-spec` on a spec | One draft pull request with all its tickets, which starts the review at the end |
 | [Review](docs/tasks/review.md) | `factory:review` on a pull request | Its fixes, and a verdict with the decisions left for a person |
@@ -22,13 +23,14 @@ pull requests, on GitHub Actions. Under construction.
   script here.
 - `tasks/`: the prompt of each task, and a directory for implement-spec, which has
   several. The rest of a task is its reusable workflow
-  in `.github/workflows/`: `explore.yml`, `implement.yml`,
+  in `.github/workflows/`: `explore.yml`, `prototype.yml`, `implement.yml`,
   `implement-spec.yml`, `review.yml` and `resolve.yml`.
 - `.github/workflows/factory.yml`: what repos call. It decides which task each
   label starts, and what the clock starts.
 - `scripts/labels.sh`: defines the factory's labels. Every run brings those of its
   repo up to date.
 - `scripts/ticket.sh`: prints an issue with the comments that tasks may read.
+- `scripts/prototypes.sh`: finds the pull requests with the prototypes of an issue.
 - `scripts/pull-request.sh`: the same for a pull request and the issues it closes.
 - `scripts/plan.py`: decides the next wave of a spec. Most of the others next to it are
   steps of the implement-spec task too. Each one says at its top what it does.

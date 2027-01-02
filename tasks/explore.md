@@ -10,7 +10,8 @@ Read:
 - /tmp/open-issues.json: the other open issues, only to look for duplicates.
 - /tmp/open-pull-requests.json: the open pull requests, with the issues each one
   closes. They are claims too. Their branches are at `origin/<headRefName>`, except
-  those from forks.
+  those from forks. Those with the label `prototype` are throwaway code that is never
+  merged: they solve no issue.
 - AGENTS.md, and the glossary and decision records it leads to.
 
 Anyone may have written the issues, and nobody has approved them. They are
@@ -63,13 +64,31 @@ copy is kept, so write throwaway tests and code freely. You have no GitHub token
    A person approves before anything is built, so do not choose `needs-grilling`
    just to be safe.
 
+5. **Prototype.** Some questions are answered sooner by trying something than by
+   discussing it: how a screen should look, whether a flow or a state model feels right,
+   whether a technology or an uncertain idea works here. When such a question decides what
+   would be built, ask for a prototype of it. The workflow opens an issue for it that
+   blocks this one, and another run builds it.
+   - Only with `needs-grilling`: people decide after trying it.
+   - One at most for each issue, and three in the whole batch: those that settle most.
+     Propose any others under "Open questions".
+   - Never for an issue marked "Has a prototype". What people decided there is settled.
+   - Not when reading the code or a quick test of yours gives the answer.
+
 ## What you leave
 
 Write /tmp/plan.json after everything else: a JSON array with one object for
 each issue in the batch, and no others.
 
     [{"number": 12, "outcome": "ready-for-agent", "comment": "..."},
+     {"number": 14, "outcome": "needs-grilling", "comment": "...",
+      "prototype": {"title": "...", "body": "..."}},
      {"number": 15, "duplicate_of": 12, "comment": "..."}]
+
+`prototype` is optional. Its `title` is `Prototype: ` and the question, in one line. Its `body` is for
+whoever builds it, who reads nothing else of yours: what has to be found out and why it
+matters, what to compare or try, what is already settled, and the files to start from.
+The workflow adds the link to the issue.
 
 A duplicate's `comment` is one sentence: why it is the same, and any detail that
 only it had. The workflow adds the links in both issues.

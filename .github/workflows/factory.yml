@@ -37,6 +37,15 @@ jobs:
       FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
       FACTORY_IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
 
+  # One run at a time for each issue: the task itself says so.
+  prototype:
+    if: github.event_name == 'issues' && github.event.label.name == 'factory:prototype'
+    uses: ./.github/workflows/prototype.yml
+    secrets:
+      HARNESS_CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
+      FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
+      FACTORY_IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
+
   implement:
     if: github.event_name == 'issues' && github.event.label.name == 'factory:implement'
     uses: ./.github/workflows/implement.yml
