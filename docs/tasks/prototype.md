@@ -21,7 +21,7 @@ close its pull request first.
 
 - The issue, with the comments of people with write access, the findings of the explore
   task and what earlier runs of this task said. Other comments are ignored.
-- The [research](research.md) that blocks it, if any.
+- The [research](research.md) and the [groundwork](groundwork.md) that block it, if any.
 - What people with write access said on the prototype's pull request.
 - The code on the default branch, or on the prototype's branch if there is one.
 

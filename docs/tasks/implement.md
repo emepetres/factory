@@ -16,8 +16,8 @@ except where a person's comment says otherwise.
   explore task. Other comments are ignored.
 - Its prototypes, if it had any: what people said about them, and their code. It builds
   what they decided, and writes the code again. See [Prototype](prototype.md).
-- The [research](research.md) that blocks it: the answer, the report with its sources and
-  what people said there.
+- The [research](research.md) and the [groundwork](groundwork.md) that block it: the answer,
+  the report and what people said there.
 - The code on the default branch.
 
 ## What it leaves
