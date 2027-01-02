@@ -21,6 +21,7 @@ Each run does one wave, and starts the next by adding the label again.
   has to know about the code.
 - The [prototypes](prototype.md) of the spec and of its tickets, if they had any: what
   people said about them, and their code, to build again what they decided.
+- The [research](research.md) that blocks the spec or its tickets, if any.
 - The integration branch, `agent/spec-<number>`, or the default one while there is none.
 - The checks of the repo's CI that failed on the pull request after the previous wave.
 

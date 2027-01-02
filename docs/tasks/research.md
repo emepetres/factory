@@ -1,0 +1,79 @@
+# Research
+
+Answers a question from primary sources: official documentation, source code, standards. It
+is for facts that are published somewhere, so that whoever decides, or builds, starts from
+them.
+
+![Flow of the research task](research.excalidraw.png)
+
+## Trigger
+
+A person adds `factory:research` to any issue. [Explore](explore.md) does not have to run
+first.
+
+Adding it again answers again, with what people commented since.
+
+## What it reads
+
+- The issue, with the comments of people with write access, the findings of the explore
+  task and what earlier runs of this task answered. Other comments are ignored.
+- The prototypes and the other research that block the issue.
+- The code on the default branch, as far as the question depends on it.
+- The web.
+
+## What it leaves
+
+One comment on the issue: the answer first, and the full report folded below it, with a
+source for each claim. Each run leaves a new one that stands on its own. There is no branch
+and no pull request, and the issue stays open: whoever asked closes it.
+
+The issue also gets the label `research`, which tells the other tasks what it is.
+
+Repos may be public, so the comment carries no secrets and no private data.
+
+## What it triggers next
+
+Nothing. If the issue blocks another one, [Explore](explore.md),
+[Prototype](prototype.md), [Implement](implement.md) and
+[Implement-spec](implement-spec.md) read the research when they work on that other one.
+Closed or open, it makes no difference to what they read.
+
+## Runs at the same time
+
+One run at a time for each issue. Adding the label again during a run queues another.
+
+## When it fails
+
+The issue gets `factory:blocked` and a comment that names the step that failed. To retry,
+add `factory:research` again. Comment on the issue first to guide it.
+
+## Where it is defined
+
+[Prompt](../../tasks/research.md) and [workflow](../../.github/workflows/legwork.yml), which
+takes the name of the task as an input: another task that leaves a report and no code can
+share it.
+
+## In detail
+
+Every step of the workflow. It has three jobs: `start` marks the issue, `agent` answers the
+question, and `finish` writes the answer on the issue.
+
+![Every step of the research task](research-detailed.excalidraw.png)
+
+- **Jobs**: the agent reads the web, where anybody writes, so it works in a job that can
+  only read and never gets the app's key. The other two write, and run nothing of the
+  repo's.
+- **Agent**: the [harness](../../harness/) picks Claude Code or Copilot CLI from the
+  repo's credential, and gives it the prompt and Matt Pocock's skills. The `research` skill
+  decides how to work. It leaves `answer.md` and `report.md` in `/tmp/report/`, which are in
+  the `report` artifact too.
+- **The comment**: [`report.py`](../../scripts/report.py) writes it. It fails if either file
+  is missing, and takes the effect out of mentions, HTML tags and marks of the factory that
+  the agent may bring from a page. If the report does not fit in a comment, it cuts it and
+  says where the rest is.
+- **Files of the factory**: all of them come from the commit of the workflow that is
+  running, the harness included.
+- **Tokens**: the agent gets none for GitHub. The app's token comments. The workflow's own
+  moves the labels, because GitHub starts no run for what it does.
+- **Time**: 10 minutes for `start`, 60 for `agent`, 45 of them for the agent itself at
+  most, and 10 for `finish`.

@@ -15,6 +15,7 @@ the label, up to 100, because duplicates only show when issues are read together
 
 - The issues of the batch, with the comments of people with write access and the
   findings of earlier explorations. Other comments are ignored.
+- The [prototypes](prototype.md) and the [research](research.md) that block them.
 - The other open issues, to look for duplicates, and the open pull requests.
 - The code on the default branch, and the running app.
 
