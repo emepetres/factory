@@ -32,7 +32,7 @@ permissions:
 jobs:
   review:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 105
     # Shared with the resolve task: both push to the branch.
     concurrency:
       group: pull-request-${{ github.event.pull_request.number }}
@@ -100,7 +100,7 @@ jobs:
 
       - id: agent
         uses: emepetres/factory/harness@main
-        timeout-minutes: 30
+        timeout-minutes: 90
         with:
           prompt-file: /tmp/prompt.md
           model: large

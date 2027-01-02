@@ -1,0 +1,850 @@
+# The implement-spec task: builds the tickets of a spec, wave by wave, on one
+# integration branch with one draft pull request. The first run also prepares the spec:
+# `prepare` leaves notes for the implementers, and the tickets if there are none, and
+# `publish` puts them on GitHub. Each run does one wave: `plan` takes the tickets that
+# nothing blocks, `build` builds them at the same time, `collect` sets aside those that
+# failed, `merge` merges the others, with an agent where Git is not enough or where the
+# repo's CI failed after the previous wave, `push` takes the result to the integration
+# branch, and `integrate` closes the tickets and starts the next run by adding the label
+# again. When no ticket is left, `integrate` hands the pull request to the review. When
+# something needs a person, `report` says on the spec what, and adding the label again
+# resumes from there.
+# factory.yml calls it, one run at a time for each spec. Its prompts are in
+# tasks/implement-spec/.
+#
+# It takes the spec as an input and its own files from the commit that is running, so
+# that a branch can be tried before it is merged: docs/maintaining.md says how.
+#
+# Labels move with the workflow's own token, because GitHub starts no run for what it
+# does. The app adds only those that have to start one.
+name: Implement spec
+
+on:
+  workflow_call:
+    inputs:
+      spec:
+        description: The number of the spec's issue.
+        type: number
+        required: true
+      check:
+        description: The repo's check command. Nothing is pushed to the integration branch unless it passes.
+        type: string
+        required: true
+    secrets:
+      HARNESS_CREDENTIAL:
+        required: true
+      FACTORY_APP_KEY:
+        required: true
+      FACTORY_IMAGES_TOKEN:
+        description: Without it, texts name their screenshots instead of showing them.
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  GH_REPO: ${{ github.repository }}
+  SPEC: ${{ inputs.spec }}
+  BRANCH: agent/spec-${{ inputs.spec }}
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  start:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    outputs:
+      prepare: ${{ steps.state.outputs.prepare }}
+      split: ${{ steps.state.outputs.split }}
+    steps:
+      - &factory
+        name: Get the factory's files at the commit of this workflow
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY: ${{ job.workflow_repository }}
+          COMMIT: ${{ job.workflow_sha }}
+        run: |
+          echo "$FACTORY at $COMMIT"
+          rm -rf /tmp/factory
+          mkdir /tmp/factory
+          gh api "repos/$FACTORY/tarball/$COMMIT" | tar xz -C /tmp/factory --strip-components=1
+
+      - name: Bring the repo's labels up to date and mark the start
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash /tmp/factory/scripts/labels.sh "$GH_REPO"
+          bash /tmp/factory/scripts/start.sh "$SPEC" "$BRANCH"
+
+      # Only while the spec has no notes and there is something to build.
+      - id: state
+        name: See if the spec has to be prepared
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash /tmp/factory/scripts/spec.sh "$GH_REPO" "$SPEC" > /tmp/spec.json
+          notes=$(bash /tmp/factory/scripts/notes.sh "$GH_REPO" "$SPEC")
+          prepare=false
+          [ -n "$notes" ] || prepare=$(jq '.state == "OPEN" and
+            (.tickets == [] or any(.tickets[]; .state == "OPEN"))' /tmp/spec.json)
+          {
+            echo "prepare=$prepare"
+            echo "split=$(jq '.tickets == []' /tmp/spec.json)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # The agent works in a job of its own that never gets the app's key. What it leaves is
+  # only a proposal: `publish` checks it, and runs nothing of the repo's.
+  prepare:
+    needs: start
+    if: needs.start.outputs.prepare == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+    env:
+      SPLIT: ${{ needs.start.outputs.split }}
+    steps:
+      - *factory
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.DEFAULT_BRANCH }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Take the integration branch, if there is one
+        run: |
+          ! git rev-parse --verify --quiet "origin/$BRANCH" || git switch --detach "origin/$BRANCH"
+
+      - name: Write the spec, its tickets and the prompt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir /tmp/preparation
+          bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$SPEC" > /tmp/spec.md
+          cat /tmp/spec.md
+          cp /tmp/factory/tasks/implement-spec/prepare.md /tmp/prompt.md
+          if [ "$SPLIT" = true ]; then
+            cat /tmp/factory/tasks/implement-spec/split.md >> /tmp/prompt.md
+          else
+            bash /tmp/factory/scripts/spec.sh "$GH_REPO" "$SPEC" > /tmp/spec.json
+            for ticket in $(jq '.tickets[].number' /tmp/spec.json); do
+              bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$ticket"
+            done > /tmp/tickets.md
+            cat /tmp/tickets.md
+          fi
+
+      - if: hashFiles('.github/actions/setup/action.yml') != ''
+        uses: ./.github/actions/setup
+
+      - name: Agent
+        uses: $/harness
+        timeout-minutes: 30
+        with:
+          prompt-file: /tmp/prompt.md
+          model: large
+          effort: medium
+          credential: ${{ secrets.HARNESS_CREDENTIAL }}
+
+      - name: Hand over the preparation
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preparation
+          path: /tmp/preparation/
+          if-no-files-found: error
+          overwrite: true
+
+  # The notes go last: while there are none, adding the label again prepares the spec.
+  publish:
+    needs: [start, prepare]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    env:
+      SPLIT: ${{ needs.start.outputs.split }}
+    steps:
+      - *factory
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: preparation
+          path: /tmp/preparation
+
+      - name: The notes and the tickets are well formed
+        run: |
+          [ "$SPLIT" = false ] || split=--split
+          python3 /tmp/factory/scripts/preparation.py /tmp/preparation ${split:-}
+
+      - id: token
+        name: Get the app's token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-issues: write
+
+      - id: tickets
+        name: Create the tickets
+        if: needs.start.outputs.split == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          LABELS_TOKEN: ${{ github.token }}
+        run: bash /tmp/factory/scripts/create-tickets.sh "$SPEC" /tmp/preparation/tickets.json /tmp/created.txt
+
+      # A step of its own, so that it also runs when the run is cancelled.
+      - name: Take back a breakdown that is not whole
+        if: always() && (steps.tickets.outcome == 'failure' || steps.tickets.outcome == 'cancelled')
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: bash /tmp/factory/scripts/remove-tickets.sh "$SPEC" /tmp/created.txt
+
+      - name: Publish the notes
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: bash /tmp/factory/scripts/publish-notes.sh "$SPEC" /tmp/preparation/notes.md
+
+  # `prepare` and `publish` are skipped in most waves, and GitHub would skip with them
+  # every job behind whose `if` does not ask how the others ended. Asking for `failure()`
+  # is not enough here: one that ran out of time neither failed nor cancels the run.
+  plan:
+    needs: [start, publish]
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || needs.start.outputs.prepare == 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      result: ${{ steps.plan.outputs.result }}
+      why: ${{ steps.plan.outputs.why }}
+      wave: ${{ steps.plan.outputs.wave }}
+      from: ${{ steps.plan.outputs.from }}
+      base: ${{ steps.plan.outputs.base }}
+    steps:
+      - *factory
+
+      # `base` is where every ticket of the wave starts from, and `from` its branch. If
+      # `result` is `stop`, `why` is what the spec has to say.
+      - id: plan
+        name: Decide the wave
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash /tmp/factory/scripts/spec.sh "$GH_REPO" "$SPEC" > /tmp/spec.json
+          jq . /tmp/spec.json
+          jq .tickets /tmp/spec.json | python3 /tmp/factory/scripts/plan.py next > /tmp/plan.json
+          cat /tmp/plan.json
+          result=$(jq -r .result /tmp/plan.json)
+
+          tip() {
+            gh api "repos/$GH_REPO/git/matching-refs/heads/$1" |
+              jq -r --arg ref "refs/heads/$1" '.[] | select(.ref == $ref) | .object.sha'
+          }
+          from=$BRANCH
+          base=$(tip "$BRANCH")
+          why=
+          if [ "$(jq -r .state /tmp/spec.json)" = CLOSED ]; then
+            result=stop
+            why="It is closed, so there is nothing to build. To carry on, reopen it."
+          elif [ "$result" = stop ]; then
+            why=$(python3 /tmp/factory/scripts/explain.py "$BRANCH" < /tmp/plan.json)
+          elif jq -e '.tickets == []' /tmp/spec.json > /dev/null; then
+            result=stop
+            why="It has no tickets. To have it split into tickets again, delete the comment with its notes. Otherwise, add them yourself as sub-issues."
+          elif [ "$result" = finish ] && [ -z "$base" ]; then
+            result=stop
+            why="It has no open ticket and there is no branch \`$BRANCH\`, so there is nothing to build. To carry on, reopen its tickets or add one."
+          fi
+          if [ -z "$base" ]; then
+            from=$DEFAULT_BRANCH
+            base=$(tip "$DEFAULT_BRANCH")
+          fi
+          {
+            echo "result=$result"
+            echo "wave=$(jq -c '.wave // []' /tmp/plan.json)"
+            echo "from=$from"
+            echo "base=$base"
+            printf 'why<<END_OF_WHY\n%s\nEND_OF_WHY\n' "$why"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: "build #${{ matrix.ticket }}"
+    needs: plan
+    if: ${{ !failure() && !cancelled() && needs.plan.outputs.result == 'build' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        ticket: ${{ fromJSON(needs.plan.outputs.wave) }}
+    env:
+      TICKET: ${{ matrix.ticket }}
+      TICKET_BRANCH: agent/spec-${{ inputs.spec }}-ticket-${{ matrix.ticket }}-${{ github.run_id }}-${{ github.run_attempt }}
+      BASE: ${{ needs.plan.outputs.base }}
+    steps:
+      - *factory
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write the spec, the ticket, the notes and the prompt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$SPEC" > /tmp/spec.md
+          bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$TICKET" > /tmp/ticket.md
+          bash /tmp/factory/scripts/notes.sh "$GH_REPO" "$SPEC" > /tmp/notes.md
+          cat /tmp/spec.md /tmp/ticket.md /tmp/notes.md
+          cp /tmp/factory/tasks/implement-spec/build.md /tmp/prompt.md
+
+      # As in the implement task, from the pull requests.
+      - name: Get the code of the prototypes of the ticket and of the spec
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for issue in "$TICKET" "$SPEC"; do
+            bash /tmp/factory/scripts/prototypes.sh "$GH_REPO" "$issue"
+          done | tee /tmp/prototypes.json
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          for number in $(jq .number /tmp/prototypes.json | sort -u); do
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              fetch "https://github.com/$GH_REPO.git" "refs/pull/$number/head:refs/factory/prototypes/$number"
+          done
+
+      - if: hashFiles('.github/actions/setup/action.yml') != ''
+        uses: ./.github/actions/setup
+
+      # Not cached, as in the implement task.
+      - name: Install agent-browser
+        run: |
+          npm install --global --silent agent-browser@0.45.1
+          agent-browser install
+
+      - id: branch
+        name: Open the branch
+        run: |
+          git config user.name "carnero-factory[bot]"
+          git config user.email "375307605+carnero-factory[bot]@users.noreply.github.com"
+          git switch --create "$TICKET_BRANCH"
+
+      - name: Agent
+        uses: $/harness
+        timeout-minutes: 45
+        with:
+          prompt-file: /tmp/prompt.md
+          model: large
+          effort: medium
+          credential: ${{ secrets.HARNESS_CREDENTIAL }}
+
+      - name: The agent left commits, a clean working tree and the workflows as they were
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          git log --oneline "$BASE..HEAD"
+          [ "$(git rev-list --count "$BASE..HEAD")" -gt 0 ] || fail "The agent committed nothing."
+          git merge-base --is-ancestor "$BASE" HEAD ||
+            fail "The agent rewrote commits that were already there."
+          git diff --quiet "$BASE" HEAD -- .github/workflows || fail "The agent edited workflow files."
+          [ -z "$(git status --porcelain)" ] ||
+            { git status --short; fail "The agent left uncommitted changes."; }
+
+      - name: The repo's check passes
+        env:
+          CHECK: ${{ inputs.check }}
+        run: bash -c "$CHECK"
+
+      # Again, because the agent could write on the first copy, and a token comes now.
+      - *factory
+
+      # Created after the agent: it lasts one hour, and the agent must not see it.
+      - id: token
+        name: Get the app's token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
+      - name: Push the ticket's branch
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          bash /tmp/factory/scripts/push.sh "https://github.com/$GH_REPO.git" "$TICKET_BRANCH" ""
+          mkdir -p "/tmp/result/$TICKET"
+          jq -n --argjson ticket "$TICKET" --arg branch "$TICKET_BRANCH" --arg commit "$(git rev-parse HEAD)" \
+            '{$ticket, $branch, $commit}' | tee "/tmp/result/$TICKET/result.json"
+
+      - name: Add the summary and its screenshots to the result
+        run: |
+          cp /tmp/summary.md "/tmp/result/$TICKET/" || echo "::warning::The agent left no summary."
+          [ ! -d /tmp/evidence ] || cp -r /tmp/evidence "/tmp/result/$TICKET/"
+
+      # What `integrate` knows of the ticket. Without it, the ticket is not built. Its
+      # files are in a directory with its number, because the action that downloads
+      # them makes one for each artifact only when there are several.
+      - name: Hand over the result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ticket-${{ matrix.ticket }}
+          path: /tmp/result/
+          if-no-files-found: error
+          overwrite: true
+
+      # Also when the job runs out of time or is cancelled.
+      - id: patches
+        name: Keep the commits of a ticket that failed
+        if: ${{ !success() && steps.branch.outcome == 'success' }}
+        run: git format-patch --output-directory /tmp/commits "$BASE..HEAD"
+      - if: ${{ !success() && steps.patches.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: commits-${{ matrix.ticket }}
+          path: /tmp/commits/
+          if-no-files-found: ignore
+          overwrite: true
+
+  # A ticket that failed does not stop the others. If the run is cancelled, this does not
+  # start: no ticket is to blame. One that ran out of time does not count as cancelled.
+  collect:
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.result == 'build' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    outputs:
+      built: ${{ steps.built.outputs.built }}
+    steps:
+      - *factory
+
+      - id: token
+        name: Get the app's token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-issues: write
+
+      - id: built
+        name: Set aside the tickets that failed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          LABELS_TOKEN: ${{ github.token }}
+          WAVE: ${{ needs.plan.outputs.wave }}
+        run: |
+          built=$(bash /tmp/factory/scripts/built.sh <<<"$WAVE")
+          echo "built=$built" | tee -a "$GITHUB_OUTPUT"
+
+      # With nothing to integrate, this is the run's last step. The next run finds what
+      # can still be built, or says what stops the spec.
+      - name: Start the next run if none was built
+        if: steps.built.outputs.built == '[]'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          LABELS_TOKEN: ${{ github.token }}
+        run: |
+          GH_TOKEN=$LABELS_TOKEN gh issue edit "$SPEC" --remove-label factory:in-progress
+          gh issue edit "$SPEC" --add-label factory:implement-spec
+
+  # Agents and the repo's code run here, so this job never gets the app's key. What it
+  # leaves is only a proposal, which `push` takes to GitHub. integrate.sh runs the agents,
+  # because only it knows how many merges need one.
+  merge:
+    needs: [plan, collect]
+    if: >-
+      !cancelled() && (needs.plan.outputs.result == 'finish' ||
+      (needs.collect.result == 'success' && needs.collect.outputs.built != '[]'))
+    runs-on: ubuntu-24.04
+    # integrate.sh begins nothing after 120 minutes, and may need 20 more to end: see
+    # MINUTES there. The rest is for the other steps.
+    timeout-minutes: 180
+    permissions: &merge-permissions
+      contents: read
+      issues: read
+      # To see what CI says of the pull request.
+      actions: read
+      checks: read
+      pull-requests: read
+      statuses: read
+    env:
+      TRY: 1
+      # Only the tickets that were built.
+      WAVE: ${{ needs.collect.outputs.built || '[]' }}
+    steps: &merge-steps
+      - *factory
+
+      # With every branch, as they are now: someone may have pushed while the wave was built.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.DEFAULT_BRANCH }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - if: needs.plan.outputs.result == 'build'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ticket-*
+          path: /tmp/tickets
+          merge-multiple: true
+
+      - name: Get the result of the first try
+        if: env.TRY == '2'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: integration
+          path: /tmp/integration
+
+      - name: Write what an agent would read
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$SPEC" > /tmp/spec.md
+          bash /tmp/factory/scripts/notes.sh "$GH_REPO" "$SPEC" > /tmp/notes.md
+          for ticket in $(jq '.[]' <<<"$WAVE"); do
+            bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$ticket" > "/tmp/tickets/$ticket/ticket.md"
+            jq -r '"\(.ticket) \(.commit)"' "/tmp/tickets/$ticket/result.json"
+          done | tee /tmp/commits.txt
+
+      # What the previous wave left. In the second try, the result of the first has it. Not
+      # knowing it does not stop the wave. An agent reads the logs, so they come before it.
+      - name: See which checks failed on the pull request
+        if: env.TRY == '1'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash /tmp/factory/scripts/checks.sh "$BRANCH" "$DEFAULT_BRANCH" /tmp/integration/ci/checks.json /tmp/ci ||
+            echo "::warning::Could not see the checks of the pull request."
+
+      - name: Merge what Git can, so that the setup installs what the tickets need
+        shell: bash
+        run: |
+          git config user.name "carnero-factory[bot]"
+          git config user.email "375307605+carnero-factory[bot]@users.noreply.github.com"
+          bash /tmp/factory/scripts/merge-ahead.sh "$BRANCH" "$DEFAULT_BRANCH" < /tmp/commits.txt
+
+      - if: hashFiles('.github/actions/setup/action.yml') != ''
+        uses: ./.github/actions/setup
+
+      - name: Merge the default branch and the tickets, and fix the checks that failed
+        shell: bash
+        env:
+          CHECK: ${{ inputs.check }}
+          PROMPT: /tmp/factory/tasks/implement-spec/integrate.md
+          CI_PROMPT: /tmp/factory/tasks/implement-spec/ci.md
+          AGENT: bash /tmp/factory/harness/run.sh
+          CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
+        run: |
+          bash /tmp/factory/scripts/integrate.sh "$BRANCH" "$DEFAULT_BRANCH" /tmp/integration < /tmp/commits.txt
+          git log --oneline --graph "origin/$DEFAULT_BRANCH..HEAD"
+
+      # Also when the default branch could not be brought in: it says why.
+      - name: Hand over the result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration
+          path: /tmp/integration/
+          if-no-files-found: ignore
+          overwrite: true
+
+  push:
+    needs: [collect, merge]
+    if: ${{ !cancelled() && needs.merge.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: &push-permissions
+      contents: read
+    outputs: &push-outputs
+      integrated: ${{ steps.push.outputs.integrated }}
+      moved: ${{ steps.push.outputs.moved }}
+    env:
+      TRY: 1
+      WAVE: ${{ needs.collect.outputs.built || '[]' }}
+    steps: &push-steps
+      - *factory
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.DEFAULT_BRANCH }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - if: env.WAVE != '[]'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ticket-*
+          path: /tmp/tickets
+          merge-multiple: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: integration
+          path: /tmp/integration
+
+      - id: token
+        name: Get the app's token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
+      - id: push
+        name: Push the integration branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          bash /tmp/factory/scripts/publish-branch.sh "https://github.com/$GH_REPO.git" "$BRANCH" "$DEFAULT_BRANCH" \
+            /tmp/integration /tmp/tickets <<<"$WAVE" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Nobody moved the branch in the second try either
+        if: env.TRY == '2' && steps.push.outputs.moved == 'true'
+        run: |
+          echo "::error::$BRANCH changed again during the second try. Nothing was integrated."
+          exit 1
+
+  # Someone pushed to the integration branch since `merge` read it: once more, on top of
+  # their commits and with what the agents already solved.
+  merge-again:
+    needs: [plan, collect, push]
+    if: ${{ !cancelled() && needs.push.outputs.moved == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions: *merge-permissions
+    env:
+      TRY: 2
+      WAVE: ${{ needs.collect.outputs.built || '[]' }}
+    steps: *merge-steps
+
+  push-again:
+    needs: [collect, push, merge-again]
+    if: ${{ !cancelled() && needs.merge-again.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: *push-permissions
+    outputs: *push-outputs
+    env:
+      TRY: 2
+      WAVE: ${{ needs.collect.outputs.built || '[]' }}
+    steps: *push-steps
+
+  integrate:
+    needs: [plan, collect, push, push-again]
+    if: >-
+      !cancelled() && (needs.push-again.result == 'success' ||
+      (needs.push.result == 'success' && needs.push.outputs.moved != 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    env:
+      RESULT: ${{ needs.plan.outputs.result }}
+      BUILT: ${{ needs.collect.outputs.built || '[]' }}
+      INTEGRATED: ${{ needs.push-again.outputs.integrated || needs.push.outputs.integrated }}
+    steps:
+      - *factory
+
+      - if: needs.plan.outputs.result == 'build'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ticket-*
+          path: /tmp/tickets
+          merge-multiple: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: integration
+          path: /tmp/integration
+
+      - id: token
+        name: Get the app's token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+
+      # A step of its own, so that no other gets this token. If it fails, the summaries
+      # go out without images: they are not worth losing the wave.
+      - name: Upload the screenshots that the summaries show
+        if: needs.plan.outputs.result == 'build'
+        env:
+          IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
+        run: |
+          for ticket in $(jq '.[]' <<<"$INTEGRATED"); do
+            [ -f "/tmp/tickets/$ticket/summary.md" ] || continue
+            {
+              rm -rf /tmp/evidence &&
+                mkdir -p "/tmp/tickets/$ticket/evidence" &&
+                cp -r "/tmp/tickets/$ticket/evidence" /tmp/evidence &&
+                bash /tmp/factory/scripts/upload-images.sh "/tmp/tickets/$ticket/summary.md"
+            } || echo "::warning::The screenshots of #$ticket were not uploaded."
+          done
+
+      - name: Publish the summaries and close the tickets
+        if: needs.plan.outputs.result == 'build'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          for ticket in $(jq '.[]' <<<"$INTEGRATED"); do
+            [ ! -s "/tmp/integration/solved/$ticket.md" ] || {
+              printf '\n\n## To integrate it\n\n'
+              cat "/tmp/integration/solved/$ticket.md"
+            } >> "/tmp/tickets/$ticket/summary.md"
+          done
+          jq '.[]' <<<"$INTEGRATED" | bash /tmp/factory/scripts/close-tickets.sh "$BRANCH" /tmp/tickets
+
+      - name: Say why the others were not integrated
+        if: needs.plan.outputs.result == 'build'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          LABELS_TOKEN: ${{ github.token }}
+        run: |
+          jq --argjson integrated "$INTEGRATED" '(. - $integrated)[]' <<<"$BUILT" |
+            bash /tmp/factory/scripts/not-integrated.sh "$BRANCH" /tmp/integration /tmp/tickets
+
+      # Until the spec is finished, its label keeps the resolve task away.
+      - id: pull-request
+        name: Open the draft pull request, or bring it up to date
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          LABELS_TOKEN: ${{ github.token }}
+        run: |
+          # Also when only what is known of its checks has changed.
+          [ "$RESULT" = finish ] || [ "$INTEGRATED" != '[]' ] || [ -f /tmp/integration/ci/checks.json ] || exit 0
+          number=$(bash /tmp/factory/scripts/spec-pull-request.sh "$SPEC" "$BRANCH" "$DEFAULT_BRANCH" /tmp/integration/ci)
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          GH_TOKEN=$LABELS_TOKEN gh pr edit "$number" --add-label factory:in-progress
+
+      # Their work is done. Failing here is not worth losing the run.
+      - name: Close the prototypes of the spec
+        if: needs.plan.outputs.result == 'finish'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          bash /tmp/factory/scripts/close-prototypes.sh "$SPEC" "$BRANCH" ||
+            echo "::warning::Could not close the prototypes of #$SPEC."
+
+      # The very last step: the label starts the next wave, or the review. If this job failed
+      # before and runs again, `report` left `factory:blocked`.
+      - name: Start what comes next
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          LABELS_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pull-request.outputs.number }}
+        run: |
+          GH_TOKEN=$LABELS_TOKEN gh issue edit "$SPEC" --remove-label factory:in-progress,factory:blocked
+          if [ "$RESULT" = finish ]; then
+            GH_TOKEN=$LABELS_TOKEN gh pr edit "$PR" --remove-label factory:in-progress,factory:blocked
+            gh pr edit "$PR" --add-label factory:review
+          else
+            gh issue edit "$SPEC" --add-label factory:implement-spec
+          fi
+
+  # Whenever this run neither finished its work nor started another: the spec stops, or
+  # something failed, ran out of time or was cancelled. Cancelling does not stop a job
+  # with `always()`, so this one must never start the next wave.
+  report:
+    needs: [start, plan, build, collect, merge, push, merge-again, push-again, integrate]
+    if: >-
+      always() && needs.integrate.result != 'success' &&
+      !(needs.collect.result == 'success' && needs.collect.outputs.built == '[]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - *factory
+
+      - name: Mark the spec and its pull request as stopped
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash /tmp/factory/scripts/mark.sh "$SPEC" "$BRANCH" blocked
+
+      # Adding a label that is already there starts nothing.
+      - name: Take the request off if the run failed before doing it
+        if: always() && needs.start.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue edit "$SPEC" --remove-label factory:implement-spec
+
+      - id: token
+        name: Get the app's token
+        if: always()
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-issues: write
+
+      - name: Get why the default branch could not be brought in
+        if: always() && (needs.merge.result == 'failure' || needs.merge-again.result == 'failure')
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: integration
+          path: /tmp/integration
+
+      - name: Say on the spec what stopped it
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
+          WORKFLOW_TOKEN: ${{ github.token }}
+          WHY: ${{ needs.plan.outputs.why }}
+          INTEGRATED: ${{ needs.push-again.outputs.integrated || needs.push.outputs.integrated || '[]' }}
+        run: |
+          if [ -s /tmp/integration/stopped.md ]; then
+            WHY=$(python3 /tmp/factory/scripts/quote.py < /tmp/integration/stopped.md)
+            WHY+=$'\n\n'"Nothing of this wave was integrated, and the branches of its tickets are kept. Leave \`$BRANCH\` with \`$DEFAULT_BRANCH\` merged and the check passing. If there is no such branch yet, what has to be fixed is \`$DEFAULT_BRANCH\`."
+          fi
+          if [ -n "$WHY" ]; then
+            what="The build of this spec stopped, in [this run]($RUN_URL)."
+          else
+            what="[The run]($RUN_URL) failed or was cancelled, and the build of this spec stopped."
+            WHY=$(GH_TOKEN=$WORKFLOW_TOKEN bash /tmp/factory/scripts/jobs.sh | jq -r '.[] | select(.step)
+              | "- `\(.name)` \(if .conclusion == "failure" then "failed" else "was cancelled or ran out of time" end) at step `\(.step)`"') || true
+            WHY=${WHY:-"- GitHub does not say where."}$'\n\n'"Edit or comment on the spec or its tickets to guide the next try."
+          fi
+          open=$(bash /tmp/factory/scripts/still-open.sh "$SPEC" <<<"$INTEGRATED") || true
+          [ -z "$open" ] || WHY+=$'\n\n'$open
+          gh issue comment "$SPEC" --body "$what
+
+          $WHY
+
+          Then add \`factory:implement-spec\` again. What is already integrated is not built again."

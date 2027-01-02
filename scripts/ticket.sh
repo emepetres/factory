@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Prints an issue as the tasks read it: title, body, and the comments they may
-# trust. Those are the ones from people with write association, and two of the
-# factory's, which carry a mark: what the explore task found, and what the prototype
-# task built. Its other comments are noise.
+# trust. Those are the ones from people with write association, and three of the
+# factory's, which carry a mark: what the explore task found, what the prototype task
+# built, and why a ticket of a spec could not be integrated. Its other comments are noise.
 # After it, the prototypes that block it, printed the same way: what people said there
 # is part of what it asks for.
 # Usage: ticket.sh OWNER/REPO/issues/NUMBER
@@ -17,6 +17,7 @@ show() {
     | (if .user.login != "carnero-factory[bot]" then null
         elif .body | contains("<!-- factory:findings -->") then "Findings of the explore task"
         elif .body | contains("<!-- factory:prototype -->") then "What the prototype task built"
+        elif .body | contains("<!-- factory:not-integrated -->") then "An earlier build that could not be integrated"
         else null end) as $ours
     | select($ours or (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")))
     | "## \($ours // "Comment by \(.user.login)"), \(.created_at)\n\n\(.body)\n"'
