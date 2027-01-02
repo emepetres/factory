@@ -8,7 +8,8 @@ only the decisions.
 ## Trigger
 
 `factory:review` is added to an open pull request. [Implement](implement.md) adds it
-to the ones it opens, and a person can add it to any other.
+to the ones it opens, [Implement-spec](implement-spec.md) to that of a spec when no
+ticket is left, and a person can add it to any other.
 
 It does not run on pull requests from forks, which get no secrets, nor while the pull
 request has conflicts: solve them, or wait for [Resolve](resolve.md), then add the label
@@ -73,4 +74,5 @@ Every step of the workflow, by its id. It is a single job.
 - **Tokens**: the agent gets none for GitHub. The app's token pushes, publishes the
   verdict and comments. The workflow's own moves the labels, because GitHub starts no
   run for what it does.
-- **Time**: 45 minutes for the job, 30 of them for the agent at most.
+- **Time**: 105 minutes for the job, 90 of them for the agent at most. That is for large
+  pull requests, such as a spec's: small ones take what they need.
