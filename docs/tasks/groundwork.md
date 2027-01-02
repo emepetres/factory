@@ -12,8 +12,11 @@ It is for what has to be done to find it out. If the answer is published somewhe
 
 ## Trigger
 
-A person adds `factory:groundwork` to any issue. [Explore](explore.md) does not have to run
-first.
+`factory:groundwork` is added to an issue, in one of two ways:
+
+- **A person** adds it to any issue. [Explore](explore.md) does not have to run first.
+- **Explore** opens a ticket with what has to be done, which blocks the explored issue, and
+  adds it there.
 
 Adding it again goes on from the last run, with what people commented since: for example,
 what came out of the steps that it left them.
@@ -31,8 +34,11 @@ what came out of the steps that it left them.
 
 One comment on the issue: the result first, then the steps for a person if something is
 left, and the full report folded below, with what it ran and the scripts. Each run leaves a
-new one that stands on its own. There is no branch and no pull request, and the issue stays
-open: whoever asked closes it.
+new one that stands on its own. There is no branch and no pull request.
+
+A ticket that explore opened is closed if nothing is left for a person. If something is, it
+stays open until they have done it. An issue that a person wrote always stays open: whoever
+asked closes it.
 
 | Label | When |
 |---|---|
@@ -50,8 +56,8 @@ for a person is to add `factory:prototype`.
 ## What it triggers next
 
 Nothing. A person follows the steps, if there are any, and writes on the issue what came
-out. Then they take `ready-for-human` off, or add `factory:groundwork` again for the factory
-to go on from there.
+out. Then they close it or take `ready-for-human` off, or add `factory:groundwork` again for
+the factory to go on from there.
 
 If the issue blocks another one, [Explore](explore.md), [Prototype](prototype.md),
 [Implement](implement.md) and [Implement-spec](implement-spec.md) read the result, and what
@@ -66,7 +72,8 @@ One run at a time for each issue. Adding the label again during a run queues ano
 
 The issue gets `factory:blocked` and a comment that names the step that failed. If it had
 `ready-for-human`, it keeps it. To retry, add `factory:groundwork` again. Comment on the
-issue first to guide it.
+issue first to guide it. If the result was already published, the comment says that nothing
+has to run again.
 
 ## Where it is defined
 
@@ -95,9 +102,13 @@ work, and `finish` writes the result on the issue.
   the factory that the agent may bring from a page. Blocks of code stay as they are, so that
   people can copy the commands. If the report does not fit, it cuts it and says where the
   rest is.
+- **Closing**: only if that mark is not there and
+  [`exploration.py`](../../scripts/exploration.py) says that explore opened the issue. It
+  looks at who the author is and at another mark that only the workflow writes, so no text
+  can make a run close what a person wrote.
 - **Files of the factory**: all of them come from the commit of the workflow that is
   running, the harness included.
-- **Tokens**: the agent gets none for GitHub. The app's token comments. The workflow's own
+- **Tokens**: the agent gets none for GitHub. The app's token comments and closes. The workflow's own
   moves the labels, because GitHub starts no run for what it does.
 - **Time**: 10 minutes for `start`, 60 for `agent`, 45 of them for the agent itself at
   most, and 10 for `finish`.

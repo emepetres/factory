@@ -1,6 +1,7 @@
 # The tasks that leave a report on the issue and no code: research and groundwork. From an issue
 # labelled `factory:<task>` to one comment, with the answer first and the full report
-# folded below it. There is no branch and no pull request, and the issue stays open.
+# folded below it. There is no branch and no pull request. A ticket that explore opened is
+# closed if nothing is left for a person; an issue that a person wrote stays open.
 # factory.yml calls it, one run at a time for each task and issue.
 #
 # Everything that changes with the task comes from its name: its prompt is
@@ -167,21 +168,40 @@ jobs:
           fi
           gh issue edit "$ISSUE" "${labels[@]}"
 
+      - name: Close it if explore opened it and nothing is left for a person
+        if: steps.publish.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          opened=$(gh api "repos/$GH_REPO/issues/$ISSUE" | jq -s . |
+            python3 /tmp/factory/scripts/exploration.py opened)
+          if [ -n "$opened" ] && ! grep -qF '<!-- factory:for-a-person -->' /tmp/comment.md; then
+            gh issue close "$ISSUE"
+          fi
+
       # If `start` failed, the request may still be there, and adding a label that is
-      # already there starts nothing.
+      # already there starts nothing. If the result is published, nothing has to run again:
+      # only what comes after it is missing.
       - name: Say on the issue what failed
-        if: always() && steps.publish.outcome != 'success'
+        if: always() && (needs.agent.result != 'success' || job.status != 'success')
         shell: bash
         env:
           GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
           WORKFLOW_TOKEN: ${{ github.token }}
           STARTED: ${{ needs.start.result == 'success' }}
+          PUBLISHED: ${{ steps.publish.outcome == 'success' }}
         run: |
           remove=factory:in-progress
           [ "$STARTED" = true ] || remove+=,factory:$TASK
-          GH_TOKEN=$WORKFLOW_TOKEN gh issue edit "$ISSUE" --remove-label "$remove" --add-label factory:blocked
+          add=factory:blocked
+          ! grep -qsF '<!-- factory:for-a-person -->' /tmp/comment.md || [ "$PUBLISHED" != true ] || add+=,ready-for-human
+          GH_TOKEN=$WORKFLOW_TOKEN gh issue edit "$ISSUE" --remove-label "$remove" --add-label "$add"
           what=$(GH_TOKEN=$WORKFLOW_TOKEN bash /tmp/factory/scripts/jobs.sh | jq -r 'map(select(.step))[0] // empty
             | "\(if .conclusion == "cancelled" then "was cancelled or ran out of time" else "failed" end) at step `\(.step)`"') || true
-          gh issue comment "$ISSUE" --body "[The $TASK run]($RUN_URL) ${what:-failed or was cancelled}.
-
-          To retry, add \`factory:$TASK\` again. Comment here first to guide it."
+          if [ "$PUBLISHED" = true ]; then
+            next="The result above is complete, so nothing has to run again: take off \`factory:blocked\`, and close this issue if nothing is left to do in it."
+          else
+            next="To retry, add \`factory:$TASK\` again. Comment here first to guide it."
+          fi
+          gh issue comment "$ISSUE" --body "[The $TASK run]($RUN_URL) ${what:-failed or was cancelled}."$'\n\n'"$next"

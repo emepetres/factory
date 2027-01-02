@@ -9,7 +9,7 @@ pull requests, on GitHub Actions. Under construction.
 
 | Task | Starts with | What it leaves |
 |---|---|---|
-| [Explore](docs/tasks/explore.md) | `factory:explore` on an issue | What the issue really needs, and a label that says what comes next |
+| [Explore](docs/tasks/explore.md) | `factory:explore` on an issue | What the issue really needs, a label that says what comes next, and sometimes tickets for the three tasks below, to find out more first |
 | [Prototype](docs/tasks/prototype.md) | `factory:prototype` on an issue | A draft pull request to try and never merge, and what to decide |
 | [Research](docs/tasks/research.md) | `factory:research` on an issue | A comment with the answer, and the full report with its sources folded below |
 | [Groundwork](docs/tasks/groundwork.md) | `factory:groundwork` on an issue | A comment with the result, and exact steps for a person if something is left |
@@ -36,6 +36,8 @@ pull requests, on GitHub Actions. Under construction.
   prototypes, the research and the groundwork that block it.
 - `scripts/report.py`: writes the comment with an answer and its report, and the steps
   left for a person.
+- `scripts/exploration.py`: checks the plan of the explore task, and decides which tickets it
+  opens and which ones are its own.
 - `scripts/prototypes.sh`: finds the pull requests with the prototypes of an issue.
 - `scripts/pull-request.sh`: the same for a pull request and the issues it closes.
 - `scripts/plan.py`: decides the next wave of a spec. Most of the others next to it are

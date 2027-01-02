@@ -11,8 +11,8 @@ works here. People react, and the same label changes it, as many times as they n
 `factory:prototype` is added to an issue, in one of two ways:
 
 - **A person** adds it to any issue. [Explore](explore.md) does not have to run first.
-- **Explore** opens an issue for the prototype, with the question to answer, and adds it
-  there. That issue blocks the explored one.
+- **Explore** opens a ticket for the prototype, with the question to answer, and adds it
+  there. It blocks the explored issue, and stays open until a person closes it.
 
 Adding it again changes the prototype that the issue already has. To start from scratch,
 close its pull request first.

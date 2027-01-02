@@ -38,7 +38,9 @@ copy is kept, so write throwaway tests and code freely. You have no GitHub token
      `![what it shows](/tmp/evidence/12-now.png)`. The workflow uploads it.
      Screenshots are public: no secrets in them.
 
-3. **Duplicates.** An issue is a duplicate when the same change solves both.
+3. **Duplicates.** An issue is a duplicate when the same change solves both. One labelled
+   `research`, `groundwork` or `prototype` asks a question about another issue: it is no
+   duplicate of it.
    Confirm it in the code, not in the wording. Issues that need separate changes
    are related, not duplicates. The workflow closes duplicates without asking, so
    when in doubt, it is not one.
@@ -65,16 +67,39 @@ copy is kept, so write throwaway tests and code freely. You have no GitHub token
    A person approves before anything is built, so do not choose `needs-grilling`
    just to be safe.
 
-5. **Prototype.** Some questions are answered sooner by trying something than by
-   discussing it: how a screen should look, whether a flow or a state model feels right,
-   whether a technology or an uncertain idea works here. When such a question decides what
-   would be built, ask for a prototype of it. The workflow opens an issue for it that
-   blocks this one, and another run builds it.
-   - Only with `needs-grilling`: people decide after trying it.
-   - One at most for each issue, and three in the whole batch: those that settle most.
-     Propose any others under "Open questions".
-   - Never for an issue marked "Has a prototype". What people decided there is settled.
-   - Not when reading the code or a quick test of yours gives the answer.
+5. **Tickets.** None is the normal result: most issues need only their outcome, and most of
+   those in `needs-grilling` only need the conversation. A ticket is an issue that the
+   workflow opens for one question, so that another agent works on it before people decide.
+   It costs a whole run. Ask for one only with `needs-grilling`, and only if all three hold:
+   - **It is sharp**: you can write it as one precise question, and say what would answer it.
+   - **It changes what would be built**: name what you would propose with each answer. If
+     you would propose the same, it is not worth a ticket.
+   - **It does not fit in this run**: it needs so many sources that it would fill your
+     context, or something has to be built or done. What a few look-ups, reading the code
+     or a quick test of yours answers, you answer now.
+
+   What only a person can settle, such as a preference or a priority, is no ticket: it goes
+   under "Open questions". If the one thing missing is a fact that only a person has, the
+   outcome is `needs-info`.
+
+   What is missing decides the type:
+   - `research`: the answer is published somewhere, such as documentation, source code or a
+     standard, and somebody has to read it and put it together.
+   - `groundwork`: something has to be done to get a fact or to unblock the decision, such
+     as measuring, running a tool, checking how a service really answers, or getting
+     everything ready for a step that only a person can take.
+   - `prototype`: people have to see it or try it to decide, such as how a screen looks or
+     whether a flow feels right. If there is nothing that a person would look at or use, it
+     is no prototype, even if code has to be written: that is groundwork. "What does the
+     bank's API return?" is groundwork, or research if its documentation says it.
+
+   Limits:
+   - Three tickets at most for each issue, and one of them a prototype at most. None of
+     type `prototype` for an issue marked "Has a prototype".
+   - Six start on their own in each run, in the order of your plan. The others wait for a
+     person, so put first the issues whose tickets settle most.
+   - An issue brings the tickets that it already has. Do not ask for the same again, not
+     even in other words, and not even if it has no result yet.
 
 ## What you leave
 
@@ -83,7 +108,7 @@ each issue in the batch, and no others.
 
     [{"number": 12, "outcome": "ready-for-agent", "comment": "..."},
      {"number": 14, "outcome": "needs-grilling", "comment": "...", "spec": false,
-      "prototype": {"title": "...", "body": "..."}},
+      "tickets": [{"type": "research", "title": "...", "body": "..."}]},
      {"number": 15, "duplicate_of": 12, "comment": "..."}]
 
 `spec` goes with every `needs-grilling`, and only there. It is `true` when you expect
@@ -91,10 +116,19 @@ that, once the questions are settled, building it is too big for one run of one 
 one pull request: it would need a spec, split into tickets. Otherwise it is `false`. The
 workflow writes it in the comment, with what people have to do next.
 
-`prototype` is optional. Its `title` is `Prototype: ` and the question, in one line. Its `body` is for
-whoever builds it, who reads nothing else of yours: what has to be found out and why it
-matters, what to compare or try, what is already settled, and the files to start from.
-The workflow adds the link to the issue.
+`tickets` is optional, and goes only with `needs-grilling`. Each ticket has:
+
+- `type`: `research`, `groundwork` or `prototype`.
+- `title`: the type and the question, in one line, such as `Research: does X support Y?`
+- `body`: Markdown, with no @mentions, for an agent that reads nothing else of yours, not
+  even the issue that you explored. So it has to stand on its own: the one question, why it
+  matters and what each answer would change, what is already known or settled, where to
+  start (files, versions, links), and what the result has to say. For a prototype, also what
+  to compare or try. Anyone may read it: no secrets, and no private data.
+
+The workflow opens the tickets, adds the link to the issue, and lists them in the comment
+with what people have to do. So do not list them there. An open question that waits for one
+says so, instead of a recommended answer that you do not have yet.
 
 A duplicate's `comment` is one sentence: why it is the same, and any detail that
 only it had. The workflow adds the links in both issues.
@@ -116,5 +150,5 @@ no @mentions:
     migration goes first.
 
     ## Open questions
-    Each with the answer you recommend and why. Leave the section out if there
-    are none.
+    Each with the answer you recommend and why, or what has to be found out first.
+    Leave the section out if there are none.

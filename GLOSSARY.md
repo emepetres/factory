@@ -25,6 +25,10 @@ _Avoid_: rebase, auto-rebase (it rewrites no commits), update (it leaves alone t
 The task that answers a question from primary sources, and leaves the answer and the report on the issue.
 _Avoid_: investigation, spike, explore (that is another task: it finds out what an issue needs)
 
+**Pass**:
+Each time that explore goes over an issue, with the tickets that it opens then. Those tickets are questions that block the issue, and not its sub-issues, as the tickets of a spec are.
+_Avoid_: round, iteration
+
 **Groundwork**:
 The task that does work whose result is a fact or something unblocked, and not code to merge. What needs access, or changes something real, it leaves as exact steps for a person.
 _Avoid_: chore, legwork (that is the workflow it shares with research), prototype (that is something to see or try)

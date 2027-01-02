@@ -8,8 +8,11 @@ them.
 
 ## Trigger
 
-A person adds `factory:research` to any issue. [Explore](explore.md) does not have to run
-first.
+`factory:research` is added to an issue, in one of two ways:
+
+- **A person** adds it to any issue. [Explore](explore.md) does not have to run first.
+- **Explore** opens a ticket with the question, which blocks the explored issue, and adds it
+  there.
 
 Adding it again answers again, with what people commented since.
 
@@ -26,7 +29,10 @@ Adding it again answers again, with what people commented since.
 
 One comment on the issue: the answer first, and the full report folded below it, with a
 source for each claim. Each run leaves a new one that stands on its own. There is no branch
-and no pull request, and the issue stays open: whoever asked closes it.
+and no pull request.
+
+A ticket that explore opened is closed when the run ends. An issue that a person wrote stays
+open: whoever asked closes it.
 
 The issue also gets the label `research`, which tells the other tasks what it is.
 
@@ -46,7 +52,8 @@ One run at a time for each issue. Adding the label again during a run queues ano
 ## When it fails
 
 The issue gets `factory:blocked` and a comment that names the step that failed. To retry,
-add `factory:research` again. Comment on the issue first to guide it.
+add `factory:research` again. Comment on the issue first to guide it. If the answer was
+already published, the comment says that nothing has to run again.
 
 ## Where it is defined
 
@@ -72,9 +79,12 @@ question, and `finish` writes the answer on the issue.
   the agent may bring from a page. Blocks of code stay as they are, so that people can
   copy them. If the report does not fit in a comment, it cuts it and
   says where the rest is.
+- **Closing**: only if [`exploration.py`](../../scripts/exploration.py) says that explore
+  opened the issue. It looks at who the author is and at a mark that only the workflow
+  writes, so no text can make a run close what a person wrote.
 - **Files of the factory**: all of them come from the commit of the workflow that is
   running, the harness included.
-- **Tokens**: the agent gets none for GitHub. The app's token comments. The workflow's own
+- **Tokens**: the agent gets none for GitHub. The app's token comments and closes. The workflow's own
   moves the labels, because GitHub starts no run for what it does.
 - **Time**: 10 minutes for `start`, 60 for `agent`, 45 of them for the agent itself at
   most, and 10 for `finish`.

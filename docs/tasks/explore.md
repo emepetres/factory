@@ -1,8 +1,8 @@
 # Explore
 
 Finds out what each issue really needs before anyone builds it. It never starts a
-build: a person does, after reading what it found. It may start a prototype, to help that
-person decide.
+build: a person does, after reading what it found. It may open tickets that other tasks
+answer first, so that the person decides with facts. Most issues get none.
 
 ![Flow of the explore task](explore.excalidraw.png)
 
@@ -47,28 +47,46 @@ reopen the issue: the factory will not close it as a duplicate again.
 [Implement](implement.md) only runs when a person adds `factory:implement`, and
 [Implement-spec](implement-spec.md) when a person adds `factory:implement-spec` to a spec.
 
-[Prototype](prototype.md) may run without one. When a question is answered sooner by trying
-something, the issue gets `needs-grilling`, and explore opens another issue with the
-question, which blocks it. People try it, write there what they decided and close it, and
-then settle the questions that are still open on the explored issue. The brakes:
+[Research](research.md), [Groundwork](groundwork.md) and [Prototype](prototype.md) may run
+without one. When an issue in `needs-grilling` hides a question that agents can clear first,
+explore opens a ticket for it: another issue, which blocks this one, has the label of its
+type and stands on its own. None is the normal result. The question has to be sharp, its
+answer has to change what would be built, and it must not fit in explore's own run.
 
+| Type | What is missing | Who closes the ticket |
+|---|---|---|
+| `research` | Something that is published | The run |
+| `groundwork` | Something has to be done, to get a fact or unblock a decision | The run, or a person if something is left for them |
+| `prototype` | People have to see it or try it | A person, once they have written there what they decided |
+
+The comment on the explored issue links the tickets, and says which ones start on their own
+and which wait for a person to add `factory:research`, `factory:groundwork` or
+`factory:prototype`. When they have their results, people settle the questions that are
+still open on the explored issue. The brakes:
+
+- Three tickets for each issue each time that it is explored.
 - One prototype for each issue, ever: exploring it again opens no other, and the issue of a
   prototype gets none.
-- Three in each run start on their own.
-- Only if the author of the explored issue has write access. Otherwise nobody has approved
-  that text, so the prototype waits for a person to add `factory:prototype`.
+- The same question is not opened twice for an issue.
+- Six tickets start on their own in each run. The others wait.
+- None starts on its own if the author of the explored issue has no write access, because
+  nobody has approved that text.
 
 ## Runs at the same time
 
 One explore run at a time in each repo. A label added meanwhile waits for the next
 run. If someone closes an issue or asks for its build during the run, their choice
-stays: the issue gets the findings, but no outcome label, and is not closed as a
-duplicate.
+stays: the issue gets the findings, but no tickets and no outcome label, and is not closed
+as a duplicate.
 
 ## When it fails
 
 Issues left without a result get `factory:blocked` and a comment with a link to the
 run. To retry, add `factory:explore` again. Comment on the issue first to guide it.
+
+If the run had opened tickets for an issue and its findings did not get there, it unlinks and
+closes them, so that the next one does not open them twice. If the findings did get there,
+nothing has to be explored again: the comment says which tickets did not start.
 
 ## Where it is defined
 
@@ -97,12 +115,18 @@ Every step of the workflow, by its id. It has three jobs: `start` takes the batc
 - **Check of the plan**: it needs one entry for each issue of the batch. A duplicate
   has to point at an open issue; if that one is in the batch, it has to be older and
   not a duplicate itself. An issue that a person reopened cannot be a duplicate. With
-  `needs-grilling`, it has to say whether a spec is expected (`spec`). If anything is wrong,
-  nothing is published.
-- **Prototypes**: `publish` opens their issues, labelled `prototype`, and links them as
-  blockers and not as sub-issues, which are the tickets of a spec. Then it adds
-  `factory:prototype`.
-- **Tokens**: the app's token comments, closes, opens the issues of the prototypes and
+  `needs-grilling`, it has to say whether a spec is expected (`spec`). Only there can an issue
+  have tickets, three at most and one prototype among them, each with its type, title and
+  body. If anything is wrong, nothing is published.
+- **Tickets**: [`exploration.py`](../../scripts/exploration.py) decides which ones to open
+  and which start on their own. `publish` opens them, adds the label of their type, and links
+  them as blockers and not as sub-issues, which are the tickets of a spec. It adds the label
+  that starts them only after the comment is on the explored issue.
+- **How to tell a ticket that explore opened**: the app is its author, and its text starts
+  with a mark, `factory:opened-by-explore`, with the explored issue, the run and whether it
+  starts on its own. Neither is enough alone: the app opens the tickets of a spec too, and
+  anybody can write the mark. `exploration.py opened` reads it.
+- **Tokens**: the app's token comments, closes, opens the tickets and
   starts them. The workflow's own moves the labels,
   because GitHub starts no run for what it does.
 - **Failures of `finish`**: if `token`, `factory` or `download` fails, nothing is published and it

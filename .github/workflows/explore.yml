@@ -1,7 +1,8 @@
 # The explore task: from the issues labelled `factory:explore` to what was found
 # out about each, on the issue, and a label that says what it needs next. It never
-# starts a build: a person does, with `factory:implement`. It does start prototypes,
-# in issues of their own. factory.yml calls it. Its prompt is tasks/explore.md.
+# starts a build: a person does, with `factory:implement`. It does start research,
+# groundwork and prototypes, in issues of their own. factory.yml calls it. Its prompt is
+# tasks/explore.md.
 #
 # A run takes every issue with the label, whichever one started it, because
 # duplicates only show when issues are read together.
@@ -219,11 +220,12 @@ jobs:
             jq -c --argjson batch "$BATCH" --argjson reopened "$REOPENED" \
               '{batch: $batch, reopened: $reopened, open: map(.number)}' > /tmp/state.json
           cat /tmp/state.json
-          python3 /tmp/factory/scripts/exploration.py /tmp/plan/plan.json < /tmp/state.json
+          python3 /tmp/factory/scripts/exploration.py check /tmp/plan/plan.json < /tmp/state.json
 
       # The issues that stay open go first, so that a closed one links to something
       # finished. `factory:in-progress` comes off last: while it is there, the
-      # report counts the issue as not done.
+      # report counts the issue as not done. What it needs to know of a run that failed
+      # half way is in /tmp/opened, /tmp/commented and /tmp/started.
       - id: publish
         name: Publish the findings
         if: needs.explore.result == 'success'
@@ -236,6 +238,7 @@ jobs:
           EVIDENCE_URL: ${{ needs.explore.outputs.evidence-url }}
         run: |
           plan=/tmp/plan/plan.json
+          touch /tmp/opened /tmp/commented /tmp/started
 
           entry() { jq -r --argjson n "$1" ".[] | select(.number == \$n) | $2" "$plan"; }
           footer() {
@@ -257,42 +260,64 @@ jobs:
             [ "$state" != open ] || [ -n "$asked" ]
           }
 
-          # Opens an issue for the prototype that the plan asks for, and leaves its
-          # number in `prototype`. It is no sub-issue: those are the tickets of a spec.
-          # Its run starts on its own for the first three, if somebody with write
-          # association wrote the issue: nobody has approved the text of the others.
-          started=0
-          open_prototype() {
-            local issue id has
-            prototype="" waiting=""
-            has=$(gh api "repos/$GH_REPO/issues/$1" --jq 'any(.labels[]; .name == "prototype")') || exit 1
-            has+=$(gh api --paginate "repos/$GH_REPO/issues/$1/dependencies/blocked_by" \
-              --jq '.[] | select(any(.labels[]; .name == "prototype")) | "true"') || exit 1
-            [[ $has != *true* ]] || { echo "::notice::#$1 already has a prototype."; return; }
+          # What exploration.py needs to decide which tickets to open. It opens none for an
+          # issue that is not here.
+          for n in $(jq '.[] | select(.tickets // [] != []) | .number' "$plan"); do
+            ! settled "$n" || continue
+            gh api --paginate "repos/$GH_REPO/issues/$n/dependencies/blocked_by" \
+              --jq '.[] | {url: .html_url, title, labels: [.labels[].name]}' | jq -s . > /tmp/blockers.json
+            gh api "repos/$GH_REPO/issues/$n" \
+              --jq '{number, association: .author_association, labels: [.labels[].name]}' |
+              jq --slurpfile blockers /tmp/blockers.json '.blockers = $blockers[0]'
+          done | jq -s . > /tmp/issues.json
+          python3 /tmp/factory/scripts/exploration.py tickets "$plan" "$RUN_URL" \
+            < /tmp/issues.json > /tmp/tickets.json
 
-            {
-              entry "$1" .prototype.body
-              printf '\n\n---\n\nThis prototype is for #%s. Opened by [this run](%s).\n' "$1" "$RUN_URL"
-            } > /tmp/prototype.md
-            issue=$(gh api "repos/$GH_REPO/issues" -f title="$(entry "$1" .prototype.title)" \
-              -F body=@/tmp/prototype.md --jq '"\(.number) \(.id)"') || exit 1
-            prototype=${issue% *} id=${issue#* }
-            gh api "repos/$GH_REPO/issues/$1/dependencies/blocked_by" -F issue_id="$id" --silent
-            GH_TOKEN=$LABELS_TOKEN gh issue edit "$prototype" --add-label prototype
-            if [ "$started" -lt 3 ] && gh api "repos/$GH_REPO/issues/$1" \
-              --jq .author_association | grep -qxE 'OWNER|MEMBER|COLLABORATOR'; then
-              # The app's token, so that it starts the run.
-              gh issue edit "$prototype" --add-label factory:prototype
-              started=$((started + 1))
-            else
-              waiting=true
-            fi
+          # Opens the tickets of an issue, and leaves in `list` how the comment shows them.
+          # They are no sub-issues: those are the tickets of a spec. None starts yet.
+          open_tickets() {
+            local ticket type starts issue number tickets
+            list=""
+            mapfile -t tickets < <(jq -c --argjson n "$1" '.[] | select(.issue == $n)' /tmp/tickets.json)
+            for ticket in "${tickets[@]}"; do
+              type=$(jq -r .type <<<"$ticket")
+              if jq -e 'has("exists")' <<<"$ticket" > /dev/null; then
+                list+="- $(jq -r .exists <<<"$ticket") ($type) was already there, so it is not opened again."$'\n'
+                continue
+              fi
+              starts=$(jq -r .starts <<<"$ticket")
+              jq -r .body <<<"$ticket" > /tmp/ticket.md
+              issue=$(gh api "repos/$GH_REPO/issues" -f title="$(jq -r .title <<<"$ticket")" \
+                -F body=@/tmp/ticket.md --jq '"\(.number) \(.id)"')
+              echo "$1 $issue $type $starts" >> /tmp/opened
+              number=${issue% *}
+              gh api "repos/$GH_REPO/issues/$1/dependencies/blocked_by" -F issue_id="${issue#* }" --silent
+              GH_TOKEN=$LABELS_TOKEN gh issue edit "$number" --add-label "$type"
+              if [ "$starts" = true ]; then
+                list+="- #$number ($type) starts on its own."
+              else
+                list+="- #$number ($type) waits for a person: if you agree with it, add \`factory:$type\` to it."
+              fi
+              [ "$type" != prototype ] ||
+                list+=" Try it when a comment there says that it is ready. Then write there what you decided about it, and close it."
+              list+=$'\n'
+              sleep 1 # GitHub asks for a second between writes.
+            done
+          }
+
+          # With the app's token, so that the label starts the run.
+          start_tickets() {
+            local number type
+            for number in $(awk -v n="$1" '$1 == n && $5 == "true" { print $2 }' /tmp/opened); do
+              type=$(awk -v t="$number" '$2 == t { print $4 }' /tmp/opened)
+              gh issue edit "$number" --add-label "factory:$type"
+              echo "$number" >> /tmp/started
+            done
           }
 
           for n in $(jq '.[] | select(has("duplicate_of") | not) | .number' "$plan"); do
             outcome=$(entry "$n" .outcome)
-            prototype="" waiting=""
-            if [ "$(entry "$n" 'has("prototype")')" = true ] && ! settled "$n"; then open_prototype "$n"; fi
+            open_tickets "$n"
             case $outcome in
               ready-for-agent) next="If you approve, add \`factory:implement\` to build it. Unless you comment otherwise first, that accepts the proposal and the recommended answers." ;;
               needs-grilling)
@@ -306,20 +331,19 @@ jobs:
               ready-for-human) next="A person has to do this one." ;;
               ready-to-close) next="Close it if you agree." ;;
             esac
-            if [ -n "$prototype" ]; then
-              try="Try the prototype in #$prototype first: a comment there will say when it is ready."
-              [ -z "$waiting" ] || try="A prototype would help to decide. If you agree, add \`factory:prototype\` to #$prototype, and try it when a comment there says that it is ready."
-              next="$try Write there what you decided about it and close it."$'\n\n'"$next"
-            fi
+            [ -z "$list" ] || next="Wait for the results of the tickets. Then ${next,}"
             entry "$n" .comment > /tmp/findings.md
             bash /tmp/factory/scripts/upload-images.sh /tmp/findings.md || echo "::warning::The screenshots of #$n were not uploaded."
             {
               printf '<!-- factory:findings -->\n'
               cat /tmp/findings.md
               duplicates "$n"
+              [ -z "$list" ] || printf '\n\n## Tickets\n\nThey find out what would help to settle the open questions. Each one gets its result in a comment.\n\n%s' "$list"
               footer "$next"
             } > /tmp/comment.md
             gh issue comment "$n" --body-file /tmp/comment.md
+            echo "$n" >> /tmp/commented
+            start_tickets "$n"
             if settled "$n"; then
               echo "::notice::#$n was closed or sent to build during this run: it gets no outcome."
               GH_TOKEN=$LABELS_TOKEN gh issue edit "$n" --remove-label factory:in-progress
@@ -360,11 +384,42 @@ jobs:
           GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
           LABELS_TOKEN: ${{ github.token }}
         run: |
+          touch /tmp/opened /tmp/commented /tmp/started
+
+          # Takes back the tickets of an issue that got no findings, so that the next run does
+          # not open them twice. Leaves in `left` those that it could not.
+          take_back() {
+            local blockers number id
+            left=""
+            grep -q "^$1 " /tmp/opened || return 0
+            # If they cannot be read, it tries to unlink them all.
+            blockers=$(gh api --paginate "repos/$GH_REPO/issues/$1/dependencies/blocked_by" --jq '.[].id') ||
+              blockers=$(awk '{ print $3 }' /tmp/opened)
+            while read -r number id; do
+              if grep -qxF "$id" <<<"$blockers" && ! gh api -X DELETE --silent \
+                "repos/$GH_REPO/issues/$1/dependencies/blocked_by/$id" < /dev/null; then
+                left+=" #$number"
+              elif ! gh issue close "$number" --reason "not planned" --comment "[The run]($RUN_URL) that opened this for #$1 did not finish. If it is still needed, the next one opens another." < /dev/null; then
+                left+=" #$number"
+              fi
+            done < <(awk -v n="$1" '$1 == n { print $2, $3 }' /tmp/opened)
+          }
+
           for n in $(jq '.[]' <<<"$BATCH"); do
             labels=$(gh issue view "$n" --json labels --jq '.labels[].name')
             grep -qxF factory:in-progress <<<"$labels" || continue
+            if grep -qxF "$n" /tmp/commented; then
+              text="[The explore run]($RUN_URL) wrote its findings above, and then failed or was cancelled."
+              waiting=$(awk -v n="$n" 'FILENAME == "/tmp/started" { started[$1]; next }
+                $1 == n && $5 == "true" && !($2 in started) { print "- Add `factory:" $4 "` to #" $2 "." }' /tmp/started /tmp/opened)
+              [ -z "$waiting" ] || text+=$'\n\nThese tickets did not start:\n\n'"$waiting"
+              text+=$'\n\nThe findings are complete, so there is no need to explore again: put the label that they start with instead of `factory:blocked`.'
+            else
+              take_back "$n"
+              text="[The explore run]($RUN_URL) failed or was cancelled before it finished with this issue."$'\n\n'
+              [ -z "$left" ] || text+="First unlink from this issue and close the tickets that it opened and could not take back:$left. "
+              text+='To retry, add `factory:explore` again. Comment here first to guide it.'
+            fi
             GH_TOKEN=$LABELS_TOKEN gh issue edit "$n" --remove-label factory:in-progress --add-label factory:blocked
-            gh issue comment "$n" --body "[The explore run]($RUN_URL) failed or was cancelled before it finished with this issue.
-
-          To retry, add \`factory:explore\` again. Comment here first to guide it."
+            gh issue comment "$n" --body "$text"
           done
