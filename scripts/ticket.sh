@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Prints an issue as the tasks read it: title, body, and the comments they may
-# trust. Those are the ones from people with write association, and three of the
+# trust. Those are the ones from people with write association, and four of the
 # factory's, which carry a mark: what the explore task found, what the prototype task
-# built, and why a ticket of a spec could not be integrated. Its other comments are noise.
-# After it, the prototypes that block it, printed the same way: what people said there
-# is part of what it asks for.
+# built, what the research task found, and why a ticket of a spec could not be integrated.
+# Its other comments are noise.
+# After it, the prototypes and the research that block it, printed the same way: what was
+# found and said there is part of what it asks for.
 # Usage: ticket.sh OWNER/REPO/issues/NUMBER
 set -euo pipefail
 
@@ -17,6 +18,7 @@ show() {
     | (if .user.login != "carnero-factory[bot]" then null
         elif .body | contains("<!-- factory:findings -->") then "Findings of the explore task"
         elif .body | contains("<!-- factory:prototype -->") then "What the prototype task built"
+        elif .body | contains("<!-- factory:research -->") then "What the research task found"
         elif .body | contains("<!-- factory:not-integrated -->") then "An earlier build that could not be integrated"
         else null end) as $ours
     | select($ours or (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")))
@@ -24,10 +26,13 @@ show() {
 }
 
 show "$issue" ""
+# One line for each: its number and what it is. Explore looks for the heading of prototypes.
 blockers=$(REPO=${issue%/issues/*} gh api --paginate "repos/$issue/dependencies/blocked_by" --jq '.[]
-  | select(any(.labels[]; .name == "prototype"))
   | select(.repository_url | ascii_downcase | endswith("/repos/" + (env.REPO | ascii_downcase)))
-  | .number')
-for blocker in $blockers; do
-  show "${issue%/*}/$blocker" "Prototype for this issue: "
-done
+  | .number as $number | [.labels[].name]
+  | if index("prototype") then "\($number) Prototype"
+    elif index("research") then "\($number) Research"
+    else empty end')
+while read -r blocker what; do
+  [ -z "$blocker" ] || show "${issue%/*}/$blocker" "$what for this issue: " < /dev/null
+done <<<"$blockers"

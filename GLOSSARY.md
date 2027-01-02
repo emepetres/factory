@@ -21,6 +21,10 @@ _Avoid_: report, approval (a verdict never approves)
 The task that merges the base branch into a pull request that has conflicts with it, and solves them.
 _Avoid_: rebase, auto-rebase (it rewrites no commits), update (it leaves alone those that are only behind)
 
+**Research**:
+The task that answers a question from primary sources, and leaves the answer and the report on the issue.
+_Avoid_: investigation, spike, explore (that is another task: it finds out what an issue needs)
+
 **Harness**:
 The coding agent program a run drives: Claude Code or Copilot CLI.
 _Avoid_: engine, agent CLI
