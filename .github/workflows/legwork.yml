@@ -205,3 +205,16 @@ jobs:
             next="To retry, add \`factory:$TASK\` again. Comment here first to guide it."
           fi
           gh issue comment "$ISSUE" --body "[The $TASK run]($RUN_URL) ${what:-failed or was cancelled}."$'\n\n'"$next"
+
+  # However it ended. If explore opened this ticket and it was the last one, explore comes back.
+  come-back:
+    needs: finish
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/come-back.yml
+    with:
+      what: ended ${{ github.event.issue.number }}
+    secrets:
+      FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}

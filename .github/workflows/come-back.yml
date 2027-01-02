@@ -1,0 +1,58 @@
+# Not a task, but the last job of several. Explore opens tickets for an issue, and comes
+# back to it when they have finished. Research, groundwork and prototype call this when a run
+# ends, however it ends, and explore itself too. factory.yml also does every night, for what
+# no run was left to say. scripts/come-back.sh does the work.
+name: Come back
+
+on:
+  workflow_call:
+    inputs:
+      what:
+        description: What has ended, as the arguments of scripts/come-back.sh.
+        type: string
+        required: true
+    secrets:
+      FACTORY_APP_KEY:
+        required: true
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  come-back:
+    # Whoever calls it does so after a cancelled run too.
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Get the factory's files at the commit of this workflow
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY: ${{ job.workflow_repository }}
+          COMMIT: ${{ job.workflow_sha }}
+        run: |
+          echo "$FACTORY at $COMMIT"
+          mkdir /tmp/factory
+          gh api "repos/$FACTORY/tarball/$COMMIT" | tar xz -C /tmp/factory --strip-components=1
+
+      - id: token
+        name: Get the app's token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: Iv23ctOCST4eJJcGQcUk
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+          permission-issues: write
+
+      - id: come-back
+        name: Bring explore back if its tickets have finished
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          LABELS_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WHAT: ${{ inputs.what }}
+        run: |
+          read -ra what <<<"$WHAT"
+          bash /tmp/factory/scripts/come-back.sh "${what[@]}"

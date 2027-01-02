@@ -37,16 +37,18 @@ jobs:
       FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
       FACTORY_IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
 
-  # One run at a time for each issue: the task itself says so.
+  # One run at a time for each issue. The group is here so that it covers the whole task.
   prototype:
     if: github.event_name == 'issues' && github.event.label.name == 'factory:prototype'
+    concurrency:
+      group: prototype-${{ github.event.issue.number }}
     uses: ./.github/workflows/prototype.yml
     secrets:
       HARNESS_CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
       FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
       FACTORY_IMAGES_TOKEN: ${{ secrets.FACTORY_IMAGES_TOKEN }}
 
-  # One run at a time for each issue. The group is here so that it covers the whole task.
+  # One run at a time for each issue, like prototype.
   research:
     if: github.event_name == 'issues' && github.event.label.name == 'factory:research'
     concurrency:
@@ -58,7 +60,7 @@ jobs:
       HARNESS_CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
       FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
 
-  # One run at a time for each issue, like research.
+  # One run at a time for each issue, like prototype.
   groundwork:
     if: github.event_name == 'issues' && github.event.label.name == 'factory:groundwork'
     concurrency:
@@ -120,4 +122,14 @@ jobs:
       check: ${{ inputs.check }}
     secrets:
       HARNESS_CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
+      FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
+
+  # Explore comes back to an issue when the last of its tickets ends. This is for those whose
+  # run never started, or died before it could say so.
+  come-back:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/come-back.yml
+    with:
+      what: all
+    secrets:
       FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}

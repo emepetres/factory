@@ -1,8 +1,9 @@
 # The explore task: from the issues labelled `factory:explore` to what was found
 # out about each, on the issue, and a label that says what it needs next. It never
 # starts a build: a person does, with `factory:implement`. It does start research,
-# groundwork and prototypes, in issues of their own. factory.yml calls it. Its prompt is
-# tasks/explore.md.
+# groundwork and prototypes, in issues of their own, and comes back to sum them up when they
+# have finished: then the app adds the label, and not a person. factory.yml calls it. Its
+# prompt is tasks/explore.md.
 #
 # A run takes every issue with the label, whichever one started it, because
 # duplicates only show when issues are read together.
@@ -47,6 +48,7 @@ jobs:
     outputs:
       batch: ${{ steps.batch.outputs.batch }}
       reopened: ${{ steps.batch.outputs.reopened }}
+      returns: ${{ steps.batch.outputs.returns }}
       since: ${{ steps.batch.outputs.since }}
     steps:
       - &factory
@@ -75,14 +77,17 @@ jobs:
           sleep 5 # Several issues may be getting the label at once.
           batch=$(gh issue list --state open --label factory:explore --limit 100 \
             --json number --jq '[.[].number] | sort')
-          reopened=$(for n in $(jq '.[]' <<<"$batch"); do
-            events=$(gh api --paginate "repos/$GH_REPO/issues/$n/events" \
-              --jq '.[] | select(.event == "reopened") | .id')
-            [ -z "$events" ] || echo "$n"
-          done | jq -sc .)
+          for n in $(jq '.[]' <<<"$batch"); do
+            gh api --paginate "repos/$GH_REPO/issues/$n/events" --jq '.[]' | jq -s . > /tmp/events.json
+            ! jq -e 'any(.[]; .event == "reopened")' /tmp/events.json > /dev/null || echo "$n" >> /tmp/reopened
+            count=$(python3 /tmp/factory/scripts/exploration.py returns < /tmp/events.json)
+            echo "{\"$n\": $count}" >> /tmp/returns
+          done
+          touch /tmp/reopened /tmp/returns
           {
             echo "batch=$batch"
-            echo "reopened=$reopened"
+            echo "reopened=$(jq -sc . /tmp/reopened)"
+            echo "returns=$(jq -sc 'add // {}' /tmp/returns)"
             echo "since=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -116,10 +121,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BATCH: ${{ needs.start.outputs.batch }}
           REOPENED: ${{ needs.start.outputs.reopened }}
+          RETURNS: ${{ needs.start.outputs.returns }}
         run: |
           for n in $(jq '.[]' <<<"$BATCH"); do
             printf '\n<!-- Issue #%s starts here -->\n' "$n"
             ! jq -e --argjson n "$n" 'index($n)' <<<"$REOPENED" > /dev/null || printf 'Keep open.\n'
+            returns=$(jq --arg n "$n" '.[$n]' <<<"$RETURNS")
+            [ "$returns" -lt 1 ] || printf 'You came back: its tickets have finished.\n'
+            [ "$returns" -lt 2 ] || printf 'No more tickets.\n'
             bash /tmp/factory/scripts/ticket.sh "$GH_REPO/issues/$n" > /tmp/ticket.md
             prototyped=$(gh api "repos/$GH_REPO/issues/$n" --jq 'any(.labels[]; .name == "prototype")')
             if [ "$prototyped" = true ] || grep -q '^# Prototype for this issue: ' /tmp/ticket.md; then
@@ -181,6 +190,7 @@ jobs:
     env:
       BATCH: ${{ needs.start.outputs.batch }}
       REOPENED: ${{ needs.start.outputs.reopened }}
+      RETURNS: ${{ needs.start.outputs.returns }}
     steps:
       - id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -268,7 +278,8 @@ jobs:
               --jq '.[] | {url: .html_url, title, labels: [.labels[].name]}' | jq -s . > /tmp/blockers.json
             gh api "repos/$GH_REPO/issues/$n" \
               --jq '{number, association: .author_association, labels: [.labels[].name]}' |
-              jq --slurpfile blockers /tmp/blockers.json '.blockers = $blockers[0]'
+              jq --slurpfile blockers /tmp/blockers.json --argjson returns "$RETURNS" \
+                '.blockers = $blockers[0] | .returns = $returns["\(.number)"]'
           done | jq -s . > /tmp/issues.json
           python3 /tmp/factory/scripts/exploration.py tickets "$plan" "$RUN_URL" \
             < /tmp/issues.json > /tmp/tickets.json
@@ -283,6 +294,10 @@ jobs:
               type=$(jq -r .type <<<"$ticket")
               if jq -e 'has("exists")' <<<"$ticket" > /dev/null; then
                 list+="- $(jq -r .exists <<<"$ticket") ($type) was already there, so it is not opened again."$'\n'
+                continue
+              fi
+              if jq -e 'has("refused")' <<<"$ticket" > /dev/null; then
+                list+="- Not opened: $(jq -r .refused <<<"$ticket") ($type). Explore has come back twice, so it opens no more on its own. For another round, add \`factory:explore\`."$'\n'
                 continue
               fi
               starts=$(jq -r .starts <<<"$ticket")
@@ -315,6 +330,13 @@ jobs:
             done
           }
 
+          # Whether explore will come back to an issue: one of its new tickets is about to start,
+          # or an earlier one has not finished.
+          comes_back() {
+            awk -v n="$1" '$1 == n && $5 == "true" { found = 1 } END { exit !found }' /tmp/opened ||
+              [ "$(bash /tmp/factory/scripts/come-back.sh waits "$1")" = true ]
+          }
+
           for n in $(jq '.[] | select(has("duplicate_of") | not) | .number' "$plan"); do
             outcome=$(entry "$n" .outcome)
             open_tickets "$n"
@@ -331,14 +353,20 @@ jobs:
               ready-for-human) next="A person has to do this one." ;;
               ready-to-close) next="Close it if you agree." ;;
             esac
-            [ -z "$list" ] || next="Wait for the results of the tickets. Then ${next,}"
+            if comes_back "$n"; then
+              next="**It is better to wait before you decide.** Agents are working on tickets of this issue. When they finish, explore comes back here on its own and leaves a new comment, with what they found and what is still open."$'\n\n'"If you would rather not wait: ${next,}"
+            elif grep -q "^$n .* false$" /tmp/opened; then
+              next="First start the tickets that you agree with. When those have finished, explore comes back here on its own, once, and sums them up."$'\n\n'"If you want none: ${next,}"
+            fi
             entry "$n" .comment > /tmp/findings.md
             bash /tmp/factory/scripts/upload-images.sh /tmp/findings.md || echo "::warning::The screenshots of #$n were not uploaded."
             {
               printf '<!-- factory:findings -->\n'
               cat /tmp/findings.md
               duplicates "$n"
-              [ -z "$list" ] || printf '\n\n## Tickets\n\nThey find out what would help to settle the open questions. Each one gets its result in a comment.\n\n%s' "$list"
+              [ -z "$list" ] || printf '\n\n## Tickets\n\n'
+              ! grep -q "^$n " /tmp/opened || printf 'They find out what would help to settle the open questions. Each one gets its result in a comment.\n\n'
+              printf '%s' "$list"
               footer "$next"
             } > /tmp/comment.md
             gh issue comment "$n" --body-file /tmp/comment.md
@@ -413,6 +441,7 @@ jobs:
               waiting=$(awk -v n="$n" 'FILENAME == "/tmp/started" { started[$1]; next }
                 $1 == n && $5 == "true" && !($2 in started) { print "- Add `factory:" $4 "` to #" $2 "." }' /tmp/started /tmp/opened)
               [ -z "$waiting" ] || text+=$'\n\nThese tickets did not start:\n\n'"$waiting"
+              ! grep -q "^$n .* true$" /tmp/opened || text+=$'\n\nWhen those that run have finished, explore comes back here on its own and sums them up.'
               text+=$'\n\nThe findings are complete, so there is no need to explore again: put the label that they start with instead of `factory:blocked`.'
             else
               take_back "$n"
@@ -423,3 +452,16 @@ jobs:
             GH_TOKEN=$LABELS_TOKEN gh issue edit "$n" --remove-label factory:in-progress --add-label factory:blocked
             gh issue comment "$n" --body "$text"
           done
+
+  # Explore may be the last to end, if its tickets ended before it did.
+  come-back:
+    needs: [start, finish]
+    if: always() && needs.start.outputs.batch != '' && needs.start.outputs.batch != '[]'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/come-back.yml
+    with:
+      what: explored ${{ needs.start.outputs.batch }}
+    secrets:
+      FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}

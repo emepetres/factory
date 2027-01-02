@@ -6,8 +6,8 @@ Read:
 
 - /tmp/batch.md: the issues to explore, each with comments from people with write
   access and the findings of earlier explorations. Take what people settled as
-  settled, and do not ask again what they answered. An issue also brings the prototypes,
-  the research and the groundwork that block it: use what they found out.
+  settled, and do not ask again what they answered. An issue also brings its tickets: the
+  prototypes, the research and the groundwork that block it. Use what they found out.
 - /tmp/open-issues.json: the other open issues, only to look for duplicates.
 - /tmp/open-pull-requests.json: the open pull requests, with the issues each one
   closes. They are claims too. Their branches are at `origin/<headRefName>`, except
@@ -67,7 +67,20 @@ copy is kept, so write throwaway tests and code freely. You have no GitHub token
    A person approves before anything is built, so do not choose `needs-grilling`
    just to be safe.
 
-5. **Tickets.** None is the normal result: most issues need only their outcome, and most of
+5. **Sum up.** When an issue brings tickets, whoever decides reads your comment and not each
+   of them, so it has to stand on its own: say again what still counts of the earlier
+   findings, and do not send people to them. An issue marked "You came back" is here because
+   its tickets have finished, and not because a person asked. For every issue with tickets:
+   - Check what they found against the code before you build on it. Drop the questions that
+     they answered, and bring up the new ones.
+   - Nobody has tried a prototype, or done the steps that a groundwork left, until a person
+     says so there: until then, the question is still open.
+   - The status of each ticket says if its last run failed. One that is open with no result
+     and no failure has not started: a person has to start it. Say what is missing because of
+     either, and do not answer it with a guess.
+   - Any outcome is possible, `ready-for-agent` too if nothing is left to decide.
+
+6. **Tickets.** None is the normal result: most issues need only their outcome, and most of
    those in `needs-grilling` only need the conversation. A ticket is an issue that the
    workflow opens for one question, so that another agent works on it before people decide.
    It costs a whole run. Ask for one only with `needs-grilling`, and only if all three hold:
@@ -99,7 +112,9 @@ copy is kept, so write throwaway tests and code freely. You have no GitHub token
    - Six start on their own in each run, in the order of your plan. The others wait for a
      person, so put first the issues whose tickets settle most.
    - An issue brings the tickets that it already has. Do not ask for the same again, not
-     even in other words, and not even if it has no result yet.
+     even in other words, and not even if it has no result yet or it failed.
+   - None for an issue marked "No more tickets": this time you only sum up. What is still
+     unknown is an open question, and says how to find it out.
 
 ## What you leave
 
@@ -127,7 +142,7 @@ workflow writes it in the comment, with what people have to do next.
   to compare or try. Anyone may read it: no secrets, and no private data.
 
 The workflow opens the tickets, adds the link to the issue, and lists them in the comment
-with what people have to do. So do not list them there. An open question that waits for one
+with what people have to do. So do not list these new ones there. An open question that waits for one
 says so, instead of a recommended answer that you do not have yet.
 
 A duplicate's `comment` is one sentence: why it is the same, and any detail that
@@ -141,6 +156,16 @@ no @mentions:
     ## Claims
     Whether each one holds, with the evidence.
 
+    ## What the tickets found
+    What each one means for this issue, with a link to it: `#31`. Name here those that
+    failed or never started, what is missing because of it, and the label that starts them
+    again: `factory:` and their type.
+
+    ## For a person
+    What somebody has to try or do, in which ticket, and which question it settles. Link the
+    steps, do not copy them. Say that they can add `factory:explore` here afterwards, if they
+    want a new summary.
+
     ## Proposal
     What would change, in one to three lines. This is what a person approves.
     Leave it out for `ready-to-close`.
@@ -151,4 +176,6 @@ no @mentions:
 
     ## Open questions
     Each with the answer you recommend and why, or what has to be found out first.
-    Leave the section out if there are none.
+
+Leave out every section that would be empty. Only an issue that brought tickets has the two
+about them, and then the comment may take about 40 lines.

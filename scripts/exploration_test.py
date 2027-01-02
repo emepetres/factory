@@ -193,8 +193,9 @@ RUN = "https://github.com/o/r/actions/runs/987"
 APP = "carnero-factory[bot]"
 
 
-def known(number, association="OWNER", labels=(), blockers=()):
-    return {"number": number, "association": association, "labels": list(labels), "blockers": list(blockers)}
+def known(number, association="OWNER", labels=(), blockers=(), returns=0):
+    return {"number": number, "association": association, "labels": list(labels), "blockers": list(blockers),
+            "returns": returns}
 
 
 def blocker(number, title, *labels):
@@ -276,6 +277,14 @@ class Tickets(unittest.TestCase):
         # The issue has the prototype itself: there is nothing to link to.
         self.assertEqual([t["type"] for t in self.decide(plan, known(1, labels=["prototype"]))], ["research"])
 
+    def test_the_second_return_opens_none(self):
+        plan = [foggy(1, ticket()), foggy(2, ticket())]
+        self.assertEqual(self.starting(plan, known(1, returns=1), known(2)), [(1, True), (2, True)])
+        for returns in (2, 3):
+            refused, other = self.decide(plan, known(1, returns=returns), known(2))
+            self.assertEqual(refused, {"issue": 1, "type": "research", "refused": "Research: does it?"})
+            self.assertTrue(other["starts"])
+
 
 class Opened(unittest.TestCase):
     """Which issues explore opened, and what for. What it reads comes from the other command."""
@@ -318,6 +327,214 @@ class Opened(unittest.TestCase):
                 self.issue(None, number=1), self.issue("", number=2), self.issue("Text", number=3),
                 {**self.issue(body, number=4), "user": None}, self.issue(body.replace("\n", "\r\n"), number=5))],
             [5])
+
+
+def at(minute):
+    return f"2027-01-01T{10 + minute // 60:02}:{minute % 60:02}:00Z"
+
+
+def added(minute, label, by="github-actions[bot]"):
+    return {"created_at": at(minute), "event": "labeled", "label": {"name": label}, "actor": {"login": by}}
+
+
+def removed(minute, label, by="github-actions[bot]"):
+    return {**added(minute, label, by), "event": "unlabeled"}
+
+
+def explored(asked, taken, by="javi"):
+    """Somebody asked to explore the issue, and a run took it."""
+    return [added(asked, "factory:explore", by), removed(taken, "factory:explore")]
+
+
+def ran(asked, started, ended=None, type="research", by=APP):
+    """What a run leaves in the events of a ticket. Without an end, it is still running."""
+    events = [added(asked, f"factory:{type}", by), added(started, "factory:in-progress"),
+              removed(started, f"factory:{type}")]
+    return events + ([removed(ended, "factory:in-progress")] if ended is not None else [])
+
+
+def opened(number, *events, labels=(), run=987, starts=True, issue=1, at_minute=5, state="open"):
+    """A ticket of explore, with the labels that its events left."""
+    there = {"research"}
+    for event in events:
+        (there.add if event["event"] == "labeled" else there.discard)(event["label"]["name"])
+    how = "alone" if starts else "by-label"
+    return {"number": number, "state": state, "created_at": at(at_minute), "user": {"login": APP},
+            "labels": [{"name": name} for name in sorted(there | set(labels))], "events": list(events),
+            "body": f"<!-- factory:opened-by-explore issue={issue} run={run} starts={how} -->\nFind out."}
+
+
+class ComeBack(unittest.TestCase):
+    """Whether explore comes back to issue 1. A person asked for the first pass, which took the
+    issue at minute 1, opened the tickets at 5 and started them at 6."""
+
+    def answer(self, *tickets, events=None, labels=("needs-grilling",), state="open", now=60):
+        events = explored(0, 1) if events is None else events
+        issue = {"number": 1, "state": state, "labels": [{"name": name} for name in labels]}
+        result = run("come-back", stdin={
+            "now": at(now), "issue": issue, "blockers": list(tickets),
+            "events": {"1": events, **{str(t["number"]): t["events"] for t in tickets if "events" in t}}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def assert_comes_back(self, *tickets, **state):
+        answer = self.answer(*tickets, **state)
+        self.assertEqual((answer["come_back"], answer["waiting"]), (True, False), answer)
+
+    def assert_waits(self, *tickets, **state):
+        answer = self.answer(*tickets, **state)
+        self.assertEqual((answer["come_back"], answer["waiting"]), (False, True), answer)
+
+    def assert_stays_away(self, *tickets, **state):
+        answer = self.answer(*tickets, **state)
+        self.assertEqual((answer["come_back"], answer["waiting"]), (False, False), answer)
+
+    def test_it_comes_back_when_the_only_ticket_ends(self):
+        self.assert_comes_back(opened(31, *ran(6, 7, 20), state="closed"))
+
+    def test_a_sibling_still_running_holds_it(self):
+        self.assert_waits(opened(31, *ran(6, 7, 20)), opened(32, *ran(6, 7)))
+
+    def test_a_sibling_about_to_run_holds_it(self):
+        self.assert_waits(opened(31, *ran(6, 7, 20)), opened(32, added(6, "factory:research", APP)))
+
+    def test_one_that_explore_has_not_started_yet_holds_it_only_while_explore_runs(self):
+        tickets = opened(31, *ran(6, 7, 20)), opened(32)
+        self.assert_waits(*tickets, labels=["factory:in-progress"])
+        # Explore ended, so it will not start it any more.
+        self.assert_comes_back(*tickets, labels=["factory:blocked"])
+        # And it may have died without taking the label off.
+        self.assert_comes_back(*tickets, labels=["factory:in-progress"], now=500)
+
+    def test_one_that_an_earlier_run_failed_to_start_does_not_hold_it(self):
+        self.assert_stays_away(opened(31), labels=["factory:in-progress"], events=explored(0, 1) + explored(10, 11))
+
+    def test_one_that_waits_for_a_person_does_not_hold_it(self):
+        self.assert_comes_back(opened(31, *ran(6, 7, 20)), opened(32, starts=False))
+        self.assert_comes_back(opened(31, *ran(6, 7, 20), labels=["ready-for-human"]))
+        self.assert_comes_back(opened(31, *ran(6, 7, 20)), opened(32, starts=False), labels=["factory:in-progress"])
+
+    def test_one_that_a_person_started_holds_it_until_it_ends(self):
+        self.assert_waits(opened(31, *ran(6, 7, 20)), opened(32, *ran(10, 11, by="javi"), starts=False))
+        self.assert_comes_back(opened(32, *ran(10, 11, 30, by="javi"), starts=False))
+
+    def test_if_none_started_there_is_nothing_to_sum_up(self):
+        self.assert_stays_away(opened(31), opened(32, starts=False))
+        self.assert_stays_away()
+
+    def test_one_that_failed_counts_as_finished(self):
+        self.assert_comes_back(opened(31, *ran(6, 7, 20), added(20, "factory:blocked")))
+        # Its first job failed: it never was in progress.
+        self.assert_comes_back(opened(31, added(6, "factory:research", APP), removed(8, "factory:research")))
+
+    def test_of_two_that_end_together_both_ask_until_explore_takes_it(self):
+        both = opened(31, *ran(6, 7, 20)), opened(32, *ran(6, 7, 20))
+        self.assert_comes_back(*both)
+        asked = explored(0, 1) + [added(21, "factory:explore", APP)]
+        self.assert_stays_away(*both, events=asked, labels=["factory:explore"])
+        self.assert_stays_away(*both, events=asked + [removed(22, "factory:explore")], labels=["factory:in-progress"])
+
+    def test_it_comes_back_once_for_each_pass(self):
+        returned = explored(0, 1) + explored(21, 22, APP)
+        for events in (
+                ran(6, 7, 20) + ran(40, 41, 50, by="javi"),  # Somebody changed a prototype.
+                ran(6, 7, 20) + [added(20, "factory:blocked"), removed(41, "factory:blocked")] + ran(40, 41, 50)):
+            self.assert_stays_away(opened(31, *events), events=returned)
+        # One that waited for a person, and started after the return.
+        self.assert_stays_away(opened(31, *ran(6, 7, 20)), opened(32, *ran(40, 41, 50, by="javi"), starts=False),
+                               events=returned)
+
+    def test_each_pass_has_its_own_return(self):
+        returned = explored(0, 1) + explored(21, 22, APP)
+        first = opened(31, *ran(6, 7, 20))
+        self.assert_waits(first, opened(41, *ran(26, 27), run=988), events=returned)
+        self.assert_comes_back(first, opened(41, *ran(26, 27, 50), run=988), events=returned)
+        # A person changing a prototype of the first pass does not hold the second.
+        self.assert_comes_back(opened(31, *ran(6, 7, 20), *ran(40, 41, by="javi")),
+                               opened(41, *ran(26, 27, 50), run=988), events=returned)
+        self.assert_stays_away(first, opened(41, *ran(26, 27, 50), run=988), events=returned + explored(51, 52, APP))
+
+    def test_exploring_again_while_tickets_run_is_not_their_return(self):
+        again = explored(0, 1) + explored(10, 11)
+        self.assert_comes_back(opened(31, *ran(6, 7, 20)), events=again)
+        self.assert_comes_back(opened(30, *ran(6, 7, 9)), opened(31, *ran(6, 7, 20)), events=again)
+        # With tickets of both passes, it waits for all.
+        self.assert_waits(opened(31, *ran(6, 7, 20)), opened(41, *ran(16, 17), run=988), events=again)
+        # If the person asks once they have all ended, that is the return.
+        self.assert_stays_away(opened(31, *ran(6, 7, 20)), events=explored(0, 1) + explored(30, 31))
+
+    def test_a_second_run_of_a_ticket_before_the_return_holds_it(self):
+        twice = ran(6, 7, 20) + ran(25, 26, by="javi")
+        self.assert_waits(opened(31, *twice))
+        # Somebody explored meanwhile, without its result.
+        self.assert_comes_back(opened(31, *twice, removed(50, "factory:in-progress")),
+                               events=explored(0, 1) + explored(30, 31))
+
+    def test_a_request_that_is_already_there_is_enough(self):
+        self.assert_stays_away(opened(31, *ran(6, 7, 20)), labels=["factory:explore"],
+                               events=explored(0, 1) + [added(15, "factory:explore", "javi")])
+
+    def test_it_does_not_come_back_to_a_closed_issue(self):
+        self.assert_stays_away(opened(31, *ran(6, 7, 20)), state="closed")
+        self.assert_stays_away(opened(31, *ran(6, 7)), state="closed")
+
+    def test_it_does_not_come_back_once_the_build_was_requested(self):
+        for label in ("factory:implement", "factory:implement-spec"):
+            with self.subTest(label):
+                asked = added(10, label, "javi")
+                self.assert_stays_away(opened(31, *ran(6, 7, 20)), events=explored(0, 1) + [asked])
+                self.assert_stays_away(opened(31, *ran(6, 7, 20)),
+                                       events=explored(0, 1) + [asked, removed(11, label)])
+        # An earlier build, before somebody explored it again, says nothing about this.
+        self.assert_comes_back(opened(31, *ran(16, 17, 20)),
+                               events=[added(0, "factory:implement", "javi"), *explored(10, 11)])
+
+    def test_one_that_never_ran_or_died_does_not_hold_it_for_ever(self):
+        ended = opened(31, *ran(6, 7, 20))
+        for stuck in (opened(32, added(6, "factory:research", APP)), opened(32, *ran(6, 7))):
+            self.assertEqual(self.answer(ended, stuck, now=300)["stuck"], [])
+            self.assert_waits(ended, stuck, now=300)
+            self.assertEqual(self.answer(ended, stuck, now=400)["stuck"], [32])
+            self.assert_comes_back(ended, stuck, now=400)
+            self.assert_comes_back(stuck, now=400)
+        # What counts is its last run.
+        self.assert_waits(opened(31, *ran(6, 7, 20), *ran(390, 391)), now=400)
+
+    def test_only_the_tickets_that_explore_opened_for_it_count(self):
+        ended = opened(31, *ran(6, 7, 20))
+        running = opened(32, *ran(6, 7))
+        for other in ({**running, "user": {"login": "someone"}}, {**running, "body": "Another."},
+                      opened(32, *ran(6, 7), issue=2)):
+            self.assert_comes_back(ended, other)
+            self.assert_stays_away({**other, "events": ran(6, 7, 20)})
+
+
+class Returns(unittest.TestCase):
+    """How many times in a row explore came back on its own, with the request it is about to take."""
+
+    def returns(self, *events):
+        result = run("returns", stdin=list(events))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return int(result.stdout)
+
+    def test_each_request_of_the_app_counts(self):
+        person, first, second = explored(0, 1), explored(21, 22, APP), [added(41, "factory:explore", APP)]
+        self.assertEqual(self.returns(*person[:1]), 0)
+        self.assertEqual(self.returns(*person, *first[:1]), 1)
+        self.assertEqual(self.returns(*person, *first, *second), 2)
+
+    def test_a_person_starts_the_count_again(self):
+        self.assertEqual(self.returns(*explored(0, 1), *explored(21, 22, APP), *explored(30, 31)), 0)
+        self.assertEqual(self.returns(*explored(0, 1), *explored(21, 22, APP), *explored(30, 31),
+                                      *explored(41, 42, APP)), 1)
+        # Somebody takes off the request of the app and adds their own.
+        self.assertEqual(self.returns(*explored(0, 1), added(21, "factory:explore", APP),
+                                      removed(22, "factory:explore", "javi"), added(23, "factory:explore", "javi")), 0)
+
+    def test_only_who_added_this_label_counts(self):
+        self.assertEqual(self.returns(*explored(0, 1), added(20, "factory:explore", APP),
+                                      added(21, "bug", "javi"), removed(22, "factory:explore", "javi")), 1)
+        self.assertEqual(self.returns({"created_at": at(0), "event": "closed", "actor": None}), 0)
 
 
 if __name__ == "__main__":

@@ -23,8 +23,8 @@ def comment(body, login=APP, association="NONE"):
     return {"user": {"login": login}, "author_association": association, "created_at": "", "body": body}
 
 
-def blocker(number, *labels, repo="o/r"):
-    return {"number": number, "labels": [{"name": n} for n in labels],
+def blocker(number, *labels, repo="o/r", state="open"):
+    return {"number": number, "state": state, "labels": [{"name": n} for n in labels],
             "repository_url": f"https://api.github.com/repos/{repo}"}
 
 
@@ -82,6 +82,20 @@ class Ticket(unittest.TestCase):
         self.assertNotIn("Blocker 5", out)
         self.assertIn("It does.", out)
         self.assertNotIn("noise", out)
+
+    def test_each_blocker_says_how_its_last_run_ended(self):
+        for labels, state, status in (
+                ([], "closed", "closed"),
+                ([], "open", "open"),
+                (["factory:blocked"], "open", "open, its last run failed"),
+                (["factory:blocked", "ready-for-human"], "open", "open, its last run failed, something is left for a person"),
+                (["ready-for-human"], "open", "open, something is left for a person"),
+                (["factory:in-progress"], "open", "open, an agent is working on it"),
+                (["factory:research"], "open", "open, about to start")):
+            with self.subTest(status):
+                out = self.read(blockers=[blocker(3, "research", *labels, state=state)])
+                self.assertIn(f"# Research for this issue: Blocker 3 (#3)\n\nStatus: {status}.\n", out)
+        self.assertNotIn("Status", self.read())
 
     def test_one_with_both_labels_comes_once_as_a_prototype(self):
         out = self.read(blockers=[blocker(3, "research", "prototype")])

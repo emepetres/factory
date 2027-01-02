@@ -1,7 +1,7 @@
 # The prototype task: from an issue labelled `factory:prototype` to a draft pull request
 # with something to try, labelled `prototype` and never merged, and a comment on the
-# issue. If the issue has one open already, it changes that one. factory.yml calls it.
-# Its prompt is tasks/prototype.md.
+# issue. If the issue has one open already, it changes that one. factory.yml calls it, one
+# run at a time for each issue. Its prompt is tasks/prototype.md.
 #
 # It does not run the repo's check: throwaway code has no reason to pass it.
 name: Prototype
@@ -28,8 +28,6 @@ jobs:
   prototype:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    concurrency:
-      group: prototype-issue-${{ github.event.issue.number }}
     env:
       GH_REPO: ${{ github.repository }}
       ISSUE: ${{ github.event.issue.number }}
@@ -268,3 +266,16 @@ jobs:
           gh issue comment "$ISSUE" --body "[The prototype run]($RUN_URL) $what. Any commits it made are in its \`commits\` artifact.
 
           To retry, add \`factory:prototype\` again. Comment here first to guide it."
+
+  # However it ended. If explore opened this ticket and it was the last one, explore comes back.
+  come-back:
+    needs: prototype
+    if: always()
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/come-back.yml
+    with:
+      what: ended ${{ github.event.issue.number }}
+    secrets:
+      FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
