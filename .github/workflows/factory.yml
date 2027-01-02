@@ -58,6 +58,18 @@ jobs:
       HARNESS_CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
       FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
 
+  # One run at a time for each issue, like research.
+  groundwork:
+    if: github.event_name == 'issues' && github.event.label.name == 'factory:groundwork'
+    concurrency:
+      group: groundwork-${{ github.event.issue.number }}
+    uses: ./.github/workflows/legwork.yml
+    with:
+      task: groundwork
+    secrets:
+      HARNESS_CREDENTIAL: ${{ secrets.HARNESS_CREDENTIAL }}
+      FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
+
   implement:
     if: github.event_name == 'issues' && github.event.label.name == 'factory:implement'
     uses: ./.github/workflows/implement.yml

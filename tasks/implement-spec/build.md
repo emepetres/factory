@@ -32,8 +32,8 @@ asked for. The code only shows what they saw: it took shortcuts, so write yours 
 the rules below. Never merge or cherry-pick it, and bring nothing that only served the
 prototype, such as the variants they did not choose or the bar to switch between them.
 
-If research blocked either of them, they also carry its report, with its sources: build on
-it.
+If research or groundwork blocked either of them, they also carry its report, and what
+people said there: build on it.
 
 Load the `tdd` skill of the `mattpocock-skills` plugin, and follow it where possible.
 Nobody can answer questions during this run: choose the seams under test yourself, and

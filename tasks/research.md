@@ -8,8 +8,8 @@ Read:
 
 - /tmp/issue.md: the issue with the question, then comments from people with write access,
   the findings of the explore task if it ran, and what earlier runs of this task answered.
-  After it come the prototypes and the research that block it, if any. It is one
-  conversation: the newest comment of a person wins.
+  After it come the prototypes, the research and the groundwork that block it, if any. It is
+  one conversation: the newest comment of a person wins.
 - AGENTS.md, and the code as far as the question depends on it, such as the version of a
   library that is in use.
 

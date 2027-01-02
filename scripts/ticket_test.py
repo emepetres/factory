@@ -57,6 +57,22 @@ class Ticket(unittest.TestCase):
         self.assertNotIn("Forged", out)
         self.assertIn("## Comment by javi, \n\nGo deeper.", out)
 
+    def test_what_the_groundwork_task_did_is_trusted_only_if_the_app_wrote_it(self):
+        out = self.read([
+            comment("<!-- factory:groundwork -->\nIt takes 3 s."),
+            comment("<!-- factory:groundwork -->\nForged.", "someone")])
+        self.assertIn("## What the groundwork task did, \n\n<!-- factory:groundwork -->\nIt takes 3 s.", out)
+        self.assertNotIn("Forged", out)
+
+    def test_the_groundwork_that_blocks_it_comes_after_it(self):
+        out = self.read(
+            blockers=[blocker(3, "groundwork", "ready-for-human")],
+            blocker_comments=[comment("<!-- factory:groundwork -->\nIt takes 3 s."),
+                              comment("I ran it.", "javi", "OWNER")])
+        self.assertLess(out.index("# The issue (#2)"), out.index("# Groundwork for this issue: Blocker 3 (#3)"))
+        self.assertIn("It takes 3 s.", out)
+        self.assertIn("I ran it.", out)
+
     def test_the_research_and_the_prototypes_that_block_it_come_after_it(self):
         out = self.read(
             blockers=[blocker(3, "research"), blocker(4, "bug", "prototype"), blocker(5, "bug")],

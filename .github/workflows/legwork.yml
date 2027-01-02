@@ -1,11 +1,13 @@
-# The tasks that leave a report on the issue and no code: today, research. From an issue
+# The tasks that leave a report on the issue and no code: research and groundwork. From an issue
 # labelled `factory:<task>` to one comment, with the answer first and the full report
 # folded below it. There is no branch and no pull request, and the issue stays open.
 # factory.yml calls it, one run at a time for each task and issue.
 #
 # Everything that changes with the task comes from its name: its prompt is
 # tasks/<task>.md, the label `<task>` tells the other tasks what the issue is, and the
-# comment carries the mark `factory:<task>`, which scripts/ticket.sh trusts.
+# comment carries the mark `factory:<task>`, which scripts/ticket.sh trusts. Only groundwork
+# can leave something for a person: its comment has one more mark then, and the issue gets
+# `ready-for-human`.
 #
 # The agent reads the web, where anybody writes, so it works in a job of its own that can
 # only read and never gets the app's key. The other two write, and run nothing of the
@@ -151,11 +153,19 @@ jobs:
           python3 /tmp/factory/scripts/report.py /tmp/report "$TASK" "$RUN_URL" > /tmp/comment.md
           gh issue comment "$ISSUE" --body-file /tmp/comment.md
 
-      - name: Take off the mark of the start
+      # Groundwork also takes off `ready-for-human`: an earlier run may have left it.
+      - name: Take off the mark of the start, and say if something is left for a person
         env:
           GH_TOKEN: ${{ github.token }}
         if: steps.publish.outcome == 'success'
-        run: gh issue edit "$ISSUE" --remove-label factory:in-progress
+        run: |
+          labels=(--remove-label factory:in-progress)
+          if grep -qF '<!-- factory:for-a-person -->' /tmp/comment.md; then
+            labels+=(--add-label ready-for-human)
+          elif [ "$TASK" = groundwork ]; then
+            labels+=(--remove-label ready-for-human)
+          fi
+          gh issue edit "$ISSUE" "${labels[@]}"
 
       # If `start` failed, the request may still be there, and adding a label that is
       # already there starts nothing.

@@ -7,8 +7,8 @@ Read:
 
 - /tmp/issue.md: the issue with what to find out, then comments from people with write
   access, the findings of the explore task if it ran, and what earlier runs of this task
-  built. After it comes the research that blocks it, if any: build on what it found out.
-  It is one conversation: the newest comment of a person wins.
+  built. After it come the research and the groundwork that block it, if any: build on
+  what they found out. It is one conversation: the newest comment of a person wins.
 - /tmp/comments.md, if it exists: what people said on the prototype's pull request.
 - AGENTS.md, which may say how to start the app.
 

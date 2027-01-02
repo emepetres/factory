@@ -16,7 +16,8 @@ took shortcuts, so write yours again under the rules below. Never merge or cherr
 it, and bring nothing that only served the prototype, such as the variants they did not
 choose or the bar to switch between them.
 
-If research blocked it, the ticket also carries the report, with its sources: build on it.
+If research or groundwork blocked it, the ticket also carries the report, and what people
+said there: build on it.
 
 Read CODING_STANDARDS.md if the repository has one.
 
