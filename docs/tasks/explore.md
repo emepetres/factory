@@ -29,21 +29,26 @@ what comes next:
 | Label | What it means | What a person does |
 |---|---|---|
 | `ready-for-agent` | An agent can build it | Adds `factory:implement`, which accepts the proposal and the recommended answers, except where a comment says otherwise |
-| `needs-grilling` | Someone has to decide first | Writes the answers in a comment, then adds `factory:implement` |
+| `needs-grilling` | Someone has to decide first | Settles the open questions, in a grilling session or however they prefer, and writes on the issue what they decided. Then adds `factory:implement`, or writes a spec and adds `factory:implement-spec` to it if it is too big for one run |
 | `needs-info` | A fact is missing that is not in the repo | Answers in a comment, then adds `factory:explore` again |
 | `ready-for-human` | It is clear, but an agent cannot do it, or an open pull request already solves it | Does it, or reviews that pull request |
 | `ready-to-close` | It is done already, or its claims do not hold | Closes it if they agree |
+
+With `needs-grilling`, the comment says which of the two explore expects. It is a forecast:
+what people decide may change it. Nothing stops a person from asking for the build earlier.
 
 It closes duplicates itself, with a link to the issue that stays open. To undo it,
 reopen the issue: the factory will not close it as a duplicate again.
 
 ## What it triggers next
 
-[Implement](implement.md) only runs when a person adds `factory:implement`.
+[Implement](implement.md) only runs when a person adds `factory:implement`, and
+[Implement-spec](implement-spec.md) when a person adds `factory:implement-spec` to a spec.
 
 [Prototype](prototype.md) may run without one. When a question is answered sooner by trying
 something, the issue gets `needs-grilling`, and explore opens another issue with the
-question, which blocks it. The brakes:
+question, which blocks it. People try it, write there what they decided and close it, and
+then settle the questions that are still open on the explored issue. The brakes:
 
 - One prototype for each issue, ever: exploring it again opens no other, and the issue of a
   prototype gets none.
@@ -89,8 +94,9 @@ Every step of the workflow, by its id. It has three jobs: `start` takes the batc
   in `/tmp/evidence/`.
 - **Check of the plan**: it needs one entry for each issue of the batch. A duplicate
   has to point at an open issue; if that one is in the batch, it has to be older and
-  not a duplicate itself. An issue that a person reopened cannot be a duplicate. If
-  anything is wrong, nothing is published.
+  not a duplicate itself. An issue that a person reopened cannot be a duplicate. With
+  `needs-grilling`, it has to say whether a spec is expected (`spec`). If anything is wrong,
+  nothing is published.
 - **Prototypes**: `publish` opens their issues, labelled `prototype`, and links them as
   blockers and not as sub-issues, which are the tickets of a spec. Then it adds
   `factory:prototype`.
