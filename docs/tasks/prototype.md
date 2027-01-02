@@ -42,11 +42,15 @@ gets it like any other.
 Nothing. People try it, and then:
 
 1. To change it, they say on the issue what they think and add `factory:prototype` again.
-2. When it has answered the question, they write there what they decided. If the issue was
-   opened only for the prototype, they close it, which unblocks the other one.
-3. They add `factory:implement` to the issue to build. [Implement](implement.md) gets the
-   conversation and the prototype's code, builds it properly and closes the prototype's
-   pull request.
+2. When it has answered the question, they write there what they decided. If the issue blocks
+   another one, they close it and go back to that one.
+3. On the issue to build, they settle the questions that are still open, in a grilling
+   session or however they prefer, and write what they decided.
+4. They add `factory:implement` to it, or write a spec and add `factory:implement-spec` to
+   that if it is too big for one run. [Implement](implement.md) gets the conversation and the
+   prototype's code, builds it properly and closes the prototype's pull request.
+   [Implement-spec](implement-spec.md) does the same with the prototypes of the spec and of
+   its tickets.
 
 [Resolve](resolve.md) leaves the pull request alone, and [Explore](explore.md) does not
 take it for a solution.

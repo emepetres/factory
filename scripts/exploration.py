@@ -6,7 +6,7 @@ It needs nothing but Python. Prints what is wrong, and then exits with an error.
 
 The plan has one entry for each issue of the batch. tasks/explore.md says what each means:
   [{"number": 12, "outcome": "ready-for-agent", "comment": "..."},
-   {"number": 14, "outcome": "needs-grilling", "comment": "...",
+   {"number": 14, "outcome": "needs-grilling", "comment": "...", "spec": true,
     "prototype": {"title": "...", "body": "..."}},
    {"number": 15, "duplicate_of": 12, "comment": "..."}]
 
@@ -42,6 +42,8 @@ def entry_problems(entry):
             yield "it has both duplicate_of and outcome"
     elif entry.get("outcome") not in OUTCOMES:
         yield f"its outcome is not one of {', '.join(OUTCOMES)}"
+    if entry.get("outcome") == "needs-grilling" and type(entry.get("spec")) is not bool:
+        yield "its outcome is needs-grilling, and its spec is not true or false"
     if "prototype" in entry:
         prototype = entry["prototype"]
         if entry.get("outcome") != "needs-grilling":
